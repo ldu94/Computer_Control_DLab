@@ -1,5 +1,6 @@
 'use strict';
 const serverToken = document.querySelector('meta[name=api]')?.content;
+let displayJob = null;
 let inventory = null,
   serialPort = '',
   access = '',
@@ -269,12 +270,16 @@ async function scan() {
     serviceMessage = e.message
   } finally {
     busyScan = false;
-    if (page === 10) render()
+    if (page === 10 || page === 8) render()
   }
 }
 
 function addresses() {
-  if (!inventory) return [];
+  const info = inventory || {
+    slots: [1, 3],
+    limits: {},
+    cards: []
+  };
   let rows = new Map();
   const put = (port, source) => {
     let type = {
@@ -290,32 +295,22 @@ function addresses() {
       source
     })
   };
-  for (let s of inventory.slots)
+  for (let s of info.slots)
     for (let i = 0; i < 4; i++) put('rwg:' + s + ':' + i, 'Configured');
   for (let i of [0, 8]) put('flex:' + i, 'Configured');
   for (let i = 0; i < 16; i++) {
     put('main:' + i, 'Adapter address');
-    for (let s of inventory.slots) put('dio:' + s + ':' + i, 'Adapter address')
+    for (let s of info.slots) put('dio:' + s + ':' + i, 'Adapter address')
   }
-  for (let port of Object.keys(inventory.limits)) put(port, 'Limits file');
-  for (let card of inventory.cards)
+  for (let port of Object.keys(info.limits)) put(port, 'Limits file');
+  for (let card of info.cards)
     for (let port of card.ports || []) put(port, 'Rack probe');
-  return [...rows.values()]
+  for (let i = 0; i < 4; i++)
+    if (!rows.has('dds:' + i)) put('dds:' + i, 'Simulation');
+  return [...rows.values()].sort((a, b) => Number(b.source === 'Rack probe') - Number(a.source ===
+    'Rack probe'))
 }
 
-function populate(items) {
-  for (let r of items)
-    if (!p.channels.some(c => c.port === r.port)) {
-      addChannel(r.type);
-      Object.assign(p.channels[ci], {
-        name: r.port,
-        port: r.port,
-        description: r.source
-      })
-    }
-  filter = 'All';
-  go(8)
-}
 async function connect() {
   if (access) {
     await api('disconnect');
@@ -362,14 +357,15 @@ function hardwarePage() {
         MHz: 100,
         max_amp: 0.05
       }
-    }, 'limits.example.json')), btn('Add detected channels', () => populate(items.filter(x => x.source ===
-      'Rack probe')), '', !items.some(x => x.source === 'Rack probe')), btn('Add approved channels', () =>
-      populate(items.filter(x => Object.hasOwn(info.limits, x.port))), '', !Object.keys(info.limits).length
-    ), btn('Channel Manager', () => go(8))) +
+    }, 'limits.example.json')), btn('Channel Manager', () => go(8))) +
     '<p>Configured and adapter addresses are possibilities, not detected devices. Limits come from limits.json on the controller computer. Adding channels only edits the sequence.</p>' +
     table(['Type', 'Address', 'Source', 'Limits', 'Sequence'], items.map(x => [x.type, esc(x.port), x.source,
       esc(JSON.stringify(info.limits[x.port] ?? 'Blocked')), p.channels.some(c => c.port === x.port) ?
-      'Assigned' : btn('Add', () => populate([x]))
+      'Assigned' : btn('Assign in Channels', () => {
+        filter = x.type;
+        sourceFilter = x.source;
+        go(8)
+      })
     ]))
 }
 
@@ -408,6 +404,7 @@ function testPlan() {
 
 function buildQueue(kind) {
   const q = kind === 'override' ? testPlan() : clone(p);
+  if (!q.channels.length || !q.steps.length) throw Error('Add a channel and timestep first.');
   let base = compile(q),
     repeat = kind === 'override' ? 1 : Number(q.repeats ?? 1),
     plans = [];
@@ -447,6 +444,7 @@ async function startQueue(kind, hardware) {
       key: access,
       hardware
     });
+    displayJob = currentJob.id;
     log('Queued ' + currentJob.id);
     showStatus()
   } catch (e) {
@@ -522,7 +520,7 @@ function showStatus() {
   const j = currentJob;
   $('mode').textContent = !serverToken ? 'Local simulation' : j.busy && j.hardware ? 'LIVE · ' + j.state :
     access ? 'Hardware ready · ' + serialPort : 'Simulation · local server';
-  if (!j.id) return;
+  if (!j.id || (!j.busy && displayJob !== j.id)) return;
   const text = (j.hardware ? 'Hardware' : 'Simulation') + ' · ' + j.state + ' · ' + j.done + '/' + j.count +
     ' · iteration ' + (j.iteration ?? '—');
   $('state').textContent = text;
@@ -547,6 +545,7 @@ function initService() {
         log(j.state + ' · ' + j.id);
         if (page === 9) historyPage(j.id)
       }
+      if (j.busy) displayJob = j.id;
       currentJob = j;
       showStatus()
     } catch (e) {

@@ -6,12 +6,25 @@ const $ = id => document.getElementById(id),
 const pages = ['Sequence', 'Override', 'Analog', 'DDS', 'RWG', 'Traces', 'Variables', 'Pulses', 'Channels',
   'Event log', 'Hardware', 'Run Manager'
 ];
-let p = example(),
+
+function emptySequence() {
+  return {
+    version: 1,
+    name: 'Untitled',
+    notes: '',
+    iteration: 0,
+    steps: [],
+    channels: [],
+    vars: [],
+    pulses: []
+  }
+}
+let p = emptySequence(),
   page = 0,
-  si = 1,
-  ci = 7,
+  si = 0,
+  ci = 0,
   key = 'V',
-  zoom = 115,
+  zoom = 146,
   historyList = [],
   future = [],
   events = [],
@@ -23,7 +36,7 @@ let p = example(),
 try {
   let raw = localStorage.getItem('cicero1');
   if (raw) {
-    p = JSON.parse(raw);
+    JSON.parse(raw);
     saved = raw
   }
 } catch {}
@@ -50,6 +63,7 @@ const idList = l => l.map(x => [x.id, x.name]),
 function remember(before) {
   const raw = JSON.stringify(p);
   if (raw === before) return;
+  if (!currentJob.busy) displayJob = null;
   historyList.push(before);
   if (historyList.length > 80) historyList.shift();
   future = [];
@@ -58,7 +72,10 @@ function remember(before) {
 
 function persist() {
   try {
-    localStorage.setItem('cicero1', JSON.stringify(p))
+    if (p.channels.length || p.steps.length || p.vars.length) {
+      saved = JSON.stringify(p);
+      localStorage.setItem('cicero1', saved)
+    }
   } catch {
     log('Browser storage unavailable. Save JSON to keep changes.')
   }
@@ -130,6 +147,11 @@ document.addEventListener('click', e => {
   pending = null;
   nextField = null;
   if (el && !el.disabled) {
+    if (el.closest('dialog') && $('newName') && (!$('newName').value.trim() || ($('newPort') && !$(
+        'newPort').value.trim()))) {
+      $('nameError').textContent = 'Enter a name and resource address.';
+      return
+    }
     if (el.closest('dialog')) $('modal').close();
     act(callbacks[el.dataset.click], e)
   }
@@ -151,7 +173,24 @@ function save() {
 }
 
 function replace(q) {
-  compile(q);
+  if (!Array.isArray(q.steps) || !Array.isArray(q.channels) || !Array.isArray(q.vars) || !Array.isArray(q
+      .pulses)) throw Error('Invalid sequence file');
+  if (q.steps.length) compile(q);
+  else compile({
+    ...q,
+    steps: [{
+      id: 'draft',
+      enabled: true,
+      ms: 1,
+      name: 'Draft'
+    }],
+    channels: q.channels.map(c => ({
+      ...c,
+      cells: {
+        draft: blank(c.type)
+      }
+    }))
+  });
   p = q;
   si = ci = page = 0;
   filter = 'All';
@@ -174,7 +213,7 @@ function menu(title, html) {
 
 function go(i) {
   if (i === 9 && serverToken) historyPage();
-  if (i === 10 && serverToken && !inventory && !busyScan) scan();
+  if ((i === 8 || i === 10) && serverToken && !inventory && !busyScan) scan();
   page = i;
   if ([2, 3, 4].includes(i) && p.channels[ci]?.type !== pages[i]) ci = p.channels.findIndex(c => c.type ===
     pages[i]);
@@ -184,7 +223,7 @@ function go(i) {
 function addStep(copy = false, at = si + 1) {
   let orig = p.steps[si],
     s = copy ? clone(orig) : {
-      name: 'New step',
+      name: 'Step ' + (p.steps.length + 1),
       ms: 1,
       enabled: true,
       group: ''
@@ -199,7 +238,7 @@ function addStep(copy = false, at = si + 1) {
 function delStep() {
   let s = p.steps[si];
   if (p.pulses.some(x => [x.start, x.end].includes(s.id))) throw Error('Reassign pulse anchors first.');
-  if (p.steps.length > 1 && confirm('Delete ' + s.name + '?')) {
+  if (confirm('Delete ' + s.name + '?')) {
     p.steps.splice(si, 1);
     for (let c of p.channels) delete c.cells[s.id];
     si = Math.min(si, p.steps.length - 1)
@@ -236,6 +275,10 @@ function trace(c, k, id = null, large = false) {
     lo = Math.min(lo, a[0], a[1] ?? a[0]);
     hi = Math.max(hi, a[0], a[1] ?? a[0])
   }
+  if (k === 'Amplitude' || k === 'TTL') {
+    lo = 0;
+    hi = 1
+  }
   if (hi === lo) {
     lo -= 0.5;
     hi += 0.5
@@ -256,9 +299,11 @@ function trace(c, k, id = null, large = false) {
       path += (path ? 'L' : 'M') + X(t) + ',' + Y(sample(v, (t - f.origin) / f.span))
     }
   }
-  let color = large ? 'chartreuse' : 'white';
+  let color = large ? accents[k] : 'currentColor';
   if (large) {
-    grid = '<rect width="960" height="175" fill="black"/>';
+    grid = '<rect width="960" height="175" fill="#171b21"/>';
+    for (const step of plan.steps) grid += '<path d="M' + X(step.start) +
+      ' 0V175" stroke="#3a434f" stroke-width="1"/>';
     for (let i = 0; i <= 8; i++) grid +=
       `<path d="M${i*120} 166V175" stroke="white"/><text x="${i*120}" y="184" dominant-baseline="middle" text-anchor="${i===0?'start':i===8?'end':'middle'}" font-size="12">${+(dt*i/8000).toFixed(4)} ms</text>`;
     for (let i = 0; i <= 4; i++) grid +=
@@ -303,7 +348,12 @@ function tracePicker(e, c, s) {
     const v = cell[k];
     return (c.override || v[2] === 'Hold' ? [0] : [0, 1]).map(i => {
       const name = k + (c.override || v[2] === 'Hold' ? '' : i ? ' end' : ' start');
-      return btn(esc(name) + '<span>' + esc(v[i]) + '</span>', () => pickVariable(e, v, i, name))
+      return btn(esc(name) + '<span>' + esc(v[i]) + '</span>', () => {
+        si = p.steps.indexOf(s);
+        ci = p.channels.indexOf(c);
+        lane = k;
+        pickVariable(e, v, i, name)
+      })
     })
   });
   popMenu(e, title, entries.join(''))
@@ -353,100 +403,148 @@ function inspector() {
   return '<aside><h3>Timestep ' + (si + 1) + ' of ' + p.steps.length + '</h3>' + lab('Name', edit(s,
       'name')) + line(lab('Duration (ms)', edit(s, 'ms')), lab('Group', edit(s, 'group'))) + line(btn(s
       .enabled ? 'Enabled' : 'Disabled', () => s.enabled = !s.enabled), btn('←', () => move(-1)), btn('→',
-      () => move(1)), btn('•••', () => stepMenu(si))) + '<hr>' + (c ? '<h2>' + esc(c.name) + '</h2><p>' + esc(
+      () => move(1)), btn('•••', () => stepMenu(si)), lab('Notes', edit(p, 'notes'))) + '<hr>' + (c ? '<h2>' +
+      esc(c.name) + '</h2><p>' + esc(
         c
         .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + cellEdit(c, c.cells[s.id]) +
       line(btn('Copy across', () => {
         if (confirm('Replace all steps on this channel?'))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
-      }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn('Trace ↗', () => go(types.indexOf(c
-        .type) <= 3 ? types.indexOf(c.type) + 1 : 8))) : '') +
+      }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn('Trace ↗', () => {
+        go(types.indexOf(c.type) <= 3 ? types.indexOf(c.type) + 1 : 8);
+        key = lane
+      })) : '') +
     '<p class="muted">Click a digital cell to toggle. Right-click a timestep for more actions.</p></aside>'
 }
 
-function sequence() {
-  const rail = '<section class="rail">' + btn('Run Iteration 0 (F9)', () => {
-      p.iteration = 0;
-      plan = compile(p);
-      simulate(false)
-    }, '', !plan) + line('Iteration', input(p.iteration, v => p.iteration = Number(v))) + btn(
-      'Run Current Iteration', () => simulate(false), '', !plan) + btn('Run List (F12)', () => simulate(true),
-      '', !plan) + btn('Stop queue', haltQueue) + lab('Sequence Name:', edit(p,
-      'name')) + lab('Sequence Description:',
-      `<textarea rows="7" data-change="${hook(v=>p.notes=v)}">${esc(p.notes)}</textarea>`) + btn(
-      'Channel Manager', () => go(8)) + btn('Override (F2)', () => go(1)) + btn('Add New Timestep', () =>
-      addStep()) + line(btn('−', () => zoom = Math.max(84, zoom - 12)), 'Zoom', btn('+', () => zoom += 12)) +
-    '</section>';
-  let html = '<div class="body">' + rail +
-    '<div class="scroll" id="matrix"><table class="grid" style="min-width:' + (153 + zoom * p.steps.length) +
-    'px"><thead><tr><th><div class="labels"><div>Time Step</div><div>Name</div><div>Output</div><div>Group</div><div>Duration (ms)</div><div>Analog Group:</div><div>DDS Group:</div><div>RWG Group:</div></div></th>';
-  p.steps.forEach((s, i) => {
-    const pulse = p.pulses.some(x => x.start === s.id || x.end === s.id);
-    html +=
-      `<th data-step="${i}" class="${si===i?'chosen':''}"><div class="column">${btn((i+1)+(pulse?' <span>Pulses</span>':''),()=>si=i,'num')}${edit(s,'name')}${btn(s.enabled?'Enabled':'Disabled',()=>s.enabled=!s.enabled,s.enabled?'enabled':'disabled')}${edit(s,'group')}${edit(s,'ms')}`;
-    for (const t of ['Analog', 'DDS', 'RWG']) {
-      const cs = p.channels.filter(c => c.type === t);
-      let same = i > 0 && cs.every(c => fields(t).every(k => {
-        let a = c.cells[p.steps[i - 1].id][k],
-          b = c.cells[s.id][k];
-        return b[2] === 'Hold' && b[0] === (a[2] === 'Hold' ? a[0] : a[1])
-      }));
-      let caption = same ? 'Continue' : cs.some(c => c.cells[s.id][fields(t)[0]][2] !== 'Hold') ? 'Ramp' :
-        'Hold';
-      html += '<div class="selector ' + (same ? 'continued' : '') + '">' + sel('', [
-        ['', cs.length ? caption : 'None'], ...idList(cs)
-      ], id => {
-        si = i;
-        ci = p.channels.findIndex(c => c.id === id);
-        go(pages.indexOf(t))
-      }) + '</div>'
+const laneNames = {
+  Amplitude: 'Amplitude',
+  MHz: 'Frequency',
+  'Phase °': 'Phase',
+  V: 'Voltage',
+  TTL: 'Gate',
+  Command: 'Command'
+};
+const units = {
+  Amplitude: 'FS',
+  MHz: 'MHz',
+  'Phase °': '°',
+  V: 'V',
+  TTL: '',
+  Command: ''
+};
+const accents = {
+  Amplitude: '#43dbc0',
+  MHz: '#81b6ff',
+  'Phase °': '#c8a1ff',
+  V: '#f4ba68',
+  TTL: '#76a3fa',
+  Command: '#acc2d3'
+};
+let lane = '',
+  height = 61,
+  scrollEnd = false;
+
+function laneValue(c, k, i) {
+  const cell = (c.override || c.cells[p.steps[i].id])[k];
+  if (k === 'Command') return esc(cell);
+  if (k === 'TTL') return cell ? 'High' : 'Low';
+  const fmt = v => esc(typeof v === 'string' && v.startsWith('$') ? v : Number.isFinite(+v) ? +Number(v)
+    .toPrecision(6) : v);
+  return fmt(cell[0]) + (cell[2] !== 'Hold' && !c.override ? ' → ' + fmt(cell[1]) : '') + ' ' + units[k]
+}
+
+function track(c, j) {
+  const fs = fields(c.type),
+    multi = fs.length > 1,
+    active = j === ci;
+  const trackColor = c.type === 'Digital' ? channelColor(c) : ({
+    RWG: '#b398ff',
+    DDS: '#65aaff',
+    Analog: '#ffbb66'
+  } [c.type] || '#97b2c4');
+  const first = fs[0],
+    digital = first === 'TTL';
+  const id = String(j + 1).padStart(2, '0');
+  let rows = '';
+  for (const k of c.folded ? fs.slice(0, 1) : fs) {
+    const firstRow = k === first;
+    const label = firstRow ? '<div class="trackTitle">' + (multi ? btn(c.folded ? '▸' : '▾', () => c
+        .folded = !c.folded, 'fold') : '') +
+      '<small>' + id + '</small><b>' + esc(c.name) + '</b><span>' + c.type +
+      '</span></div><div class="address">' + esc(c.port) + (c.override ? ' · OVERRIDE' : '') + '</div>' : '';
+    const select = () => {
+      ci = j;
+      lane = k
+    };
+    rows +=
+      `<tr class="lane ${firstRow?'first':''} ${active?'selectedTrack':''}" style="--h:${digital?43:height}px;--accent:${digital?trackColor:accents[k]};--strip:${trackColor}"><th class="track" data-click="${hook(select)}">${label}<div class="laneName">${laneNames[k]}<span>${p.steps[si]?laneValue(c,k,si):'—'}</span></div></th>`;
+    for (const [i, s] of p.steps.entries()) {
+      const x = c.cells[s.id],
+        v = (c.override || x)[k];
+      let contents = '',
+        cls = '',
+        hint = c.name + ' · ' + laneNames[k] + ' · ' + s.name;
+      if (!s.enabled) cls = 'disabledLane';
+      else if (digital) {
+        const a = plan?.frames.filter(f => f.step === s.id).map(f => f.out[j].values.TTL) || [v];
+        const mixed = new Set(a).size > 1;
+        cls = mixed ? 'mixed' : a[0] ? 'raised' : 'rest';
+        const pulse = p.pulses.find(q => q.ch === c.id && (q.start === s.id || q.end === s.id));
+        contents = mixed ? trace(c, k, s.id) : '';
+        contents += '<span>' + esc(pulse?.name || (mixed ? 'Pulse' : a[0] ? 'High' : 'Low')) + '</span>'
+      } else if (k === 'Command') contents = esc(v);
+      else {
+        contents = trace(c, k, s.id) + '<small>' + laneValue(c, k, i) + '</small>';
+        hint += ' · Right-click to link a variable';
+      }
+      const picked = active && si === i && (lane === k || !fs.includes(lane) && firstRow);
+      rows +=
+        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(digital&&s.enabled&&!c.override)x.TTL=1-x.TTL})}">${contents}</td>`
     }
-    html += '</div></th>'
-  });
-  html += '</tr></thead><tbody>';
-  for (let t of ['Analog', 'DDS', 'RWG', 'Digital', 'RS232', 'GPIB']) {
-    let rows = p.channels.filter(c => c.type === t);
-    if (t === 'Digital') html +=
-      '<tr><th class="divider">Digital Channels</th><td class="divider" colspan="' + p.steps.length +
-      '"></td></tr>';
-    rows.forEach((c, n) => {
-      let j = p.channels.indexOf(c),
-        k = fields(t)[0],
-        digital = t === 'Digital';
-      let color = channelColor(c);
-      html +=
-        `<tr style="--row:${color}"><th class="label ${t}" title="${esc(c.port)}" data-click="${hook(()=>ci=j)}"><i>${digital?n:t+' '+n}</i>${esc(c.name)}${c.override?' *':''}</th>`;
-      p.steps.forEach((s, i) => {
-        let x = c.cells[s.id],
-          v = (c.override || x)[k],
-          cls = 'trace',
-          content = '',
-          hint = c.name + ' · ' + s.name;
-        if (!s.enabled) {
-          cls = 'off ' + (digital ? '' : 'trace')
-        } else if (digital) {
-          let a = plan?.frames.filter(f => f.step === s.id).map(f => f.out[j].values.TTL) || [v];
-          cls = new Set(a).size > 1 ? 'partial' : a[0] ? 'high' : 'low';
-          hint += ' · ' + cls;
-          let q = p.pulses.find(q => q.ch === c.id && (q.start === s.id || q.end === s.id));
-          if (q) {
-            content = esc(q.name);
-            cls += ' pulsed'
-          } else if (cls === 'partial') content = 'Pulse'
-        } else if (k === 'Command') {
-          cls = 'command';
-          content = esc(v)
-        } else {
-          content = trace(c, k, s.id);
-          hint += ' · ' + k + ' ' + v[0] + (v[2] !== 'Hold' ? ' → ' + v[1] : '')
-        }
-        html +=
-          `<td ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} title="${esc(hint)}" class="${cls} ${si===i&&ci===j?'pick':''}" data-click="${hook(()=>{si=i;ci=j;if(s.enabled&&digital&&!c.override)x.TTL=1-x.TTL})}">${content}</td>`
-      });
-      html += '</tr>'
-    })
+    rows += '<td class="tail"></td></tr>'
   }
-  return html + '</tbody></table></div></div>' + inspector()
+  return rows
+}
+
+function sequence() {
+  const n = p.steps.length,
+    m = p.channels.length;
+  const insert = () => {
+    si = n - 1;
+    addStep();
+    scrollEnd = true
+  };
+  const toolbar = '<div class="arrbar">' + input(p.name, v => p.name = v, 'Sequence name') + '<small>' + m +
+    ' channels &nbsp; / &nbsp; ' + n + ' steps</small>' +
+    btn('+ Channel', () => go(8), 'blue') + btn('+ Timestep', insert) + '<b class="space"></b>' +
+    btn('Expand', () => p.channels.forEach(c => c.folded = false), '', !m) + btn('Collapse', () => p.channels
+      .forEach(c => c.folded = true), '', !m) +
+    sel(height, [
+      [46, 'Compact'],
+      [61, 'Normal'],
+      [92, 'Tall']
+    ], v => height = +v) + btn('−', () => zoom = Math.max(98, zoom - 26)) + 'Zoom' + btn('+', () => zoom +=
+      26) + '</div>';
+  let heads = '<th class="corner"><strong>Channels</strong><span>Time in ms</span></th>';
+  for (const [i, s] of p.steps.entries()) {
+    const timing = plan?.steps.find(q => q.id === s.id);
+    heads +=
+      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" data-click="${hook(()=>si=i)}"><b>${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${parameter(s,'ms','Duration (ms)')} ms ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div></th>`
+  }
+  let html = toolbar + '<div id="matrix" class="arrange"><table class="timeline" style="width:' + (224 + n *
+      zoom + 58) + 'px"><colgroup><col style="width:224px">' + p.steps.map(() => '<col style="width:' + zoom +
+      'px">').join('') + '<col></colgroup><thead><tr>' + heads + '<th class="tail">' + btn('+', insert) +
+    '</th></tr></thead><tbody>' +
+    p.channels.map(track).join('') + '</tbody></table>';
+  if (!m || !n) html +=
+    '<div class="starter"><svg width="64" height="34" viewBox="0 0 64 34" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 26H13V8H29V26H43V8H55V26H63"/></svg><h2>' +
+    (!m && !n ? 'Empty sequence' : !m ? 'Add a channel' : 'Add a timestep') + '</h2><p>' + (!m ?
+      'Choose a resource in Channel Manager and give it a name.' :
+      'Set the duration and outputs for your first step.') + '</p>' + (!m ? btn('Channel Manager', () => go(
+      8), 'blue') : btn('+ Timestep', insert, 'blue')) + '</div>';
+  return html + '</div>' + (n ? inspector() :
+    '<aside>Right-click a numeric field to link a variable. The timeline uses equal-width steps.</aside>')
 }
 document.oncontextmenu = e => {
   const field = e.target.closest('[data-param]');
@@ -464,6 +562,7 @@ document.oncontextmenu = e => {
 
 function pulse(c) {
   if (!c) throw Error('Add a digital channel first');
+  if (!p.steps.length) throw Error('Add a timestep first');
   let id = p.steps[si].id;
   p.pulses.push({
     name: 'New pulse',
@@ -508,26 +607,81 @@ function addChannel(t) {
   ci = p.channels.push(c) - 1
 }
 
+let sourceFilter = 'All sources',
+  showNewTrack = false;
+
+function assignChannel(r) {
+  const custom = !r;
+  menu('Add channel', '<p>' + esc(custom ? 'Specify a resource address' : r.type + ' · ' + r.port + ' · ' + r
+      .source) + '</p>' +
+    (custom ? '<label>Type<select id="newType">' + types.map(t => '<option>' + t + '</option>').join('') +
+      '</select></label><label>Resource address<input id="newPort" placeholder="dds:0"></label>' : '') +
+    '<label>Channel name<input id="newName" placeholder="e.g. Cooling AOM"></label><p id="nameError" class="red"></p>' +
+    btn('Add to sequence', () => {
+      const type = custom ? $('newType').value : r.type,
+        port = custom ? $('newPort').value.trim() : r.port;
+      const name = $('newName').value.trim();
+      if (!name || !port) throw Error('Enter both a name and a resource address.');
+      if (p.channels.some(c => c.port.toLowerCase() === port.toLowerCase())) throw Error(
+        'Resource already assigned');
+      addChannel(type);
+      Object.assign(p.channels[ci], {
+        name,
+        port,
+        description: r?.source || 'Manual'
+      });
+      lane = '';
+      showNewTrack = true;
+      go(0)
+    }, 'blue'));
+  $('newName').focus();
+  $('newName').onkeydown = e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('modal').querySelector('[data-click]').click()
+    }
+  }
+}
+
 function channels() {
-  return btn('Populate from hardware', () => go(10)) +
-    '<h2>Channel manager</h2><p>Hardware addresses use main:bit, flex:index, rwg:slot:RF or dio:slot:bit. Sample mappings are illustrative. Logical IDs remain stable when names change.</p>' +
-    line(sel(filter, ['All', ...types], v => filter = v), ...types.map(t => btn('+ ' + t, () => {
-      filter = 'All';
-      addChannel(t)
-    }))) +
-    table(['Type', 'Logical ID', 'Name', 'Hardware channel', 'Description', 'Channel color', 'Actions'], p
-      .channels.filter(c => filter === 'All' || filter === c.type).map(c => [c.type, esc(c.id.slice(0, 8)),
-        edit(c, 'name'), edit(c, 'port'), edit(c, 'description'), c.type === 'Digital' ?
-        `<input type=color value="${channelColor(c)}" data-change="${hook(v=>c.color=v)}">` + btn('Default',
-          () => delete c.color) : '', btn('Edit', () => {
-          ci = p.channels.indexOf(c);
-          go(0)
-        }) + ' ' + btn('Delete', () => {
-          if (p.pulses.some(x => x.ch === c.id)) throw Error('Remove attached pulses first');
-          if (confirm('Delete ' + c.name + ' and its sequence data?')) p.channels.splice(p.channels
-            .indexOf(c), 1)
-        }, 'red')
-      ]))
+  const all = addresses(),
+    used = new Set(p.channels.map(c => c.port.toLowerCase()));
+  const rows = all.filter(r => (filter === 'All' || r.type === filter) && (sourceFilter === 'All sources' || r
+    .source === sourceFilter));
+  const info = inventory;
+  return '<div class="managerTop"><h2>Channel Manager</h2>' + btn('Scan hardware', scan, 'blue', !
+      serverToken || busyScan || !!access) + btn('Hardware details', () => go(10)) + btn('Manual address',
+    () => assignChannel(null)) + btn('Back to sequence', () => go(0)) + '</div>' +
+    '<p>' + (!serverToken ? 'Offline · start the local server to scan.' : esc(serviceMessage)) + ' &nbsp; ' +
+    (info ? info.ports.length + ' serial interfaces · ' + info.usb.length + ' USB devices · ' + info.cards
+      .length + ' detected cards' : '') + '</p>' +
+    '<p>Only rack probe results identify installed resources. Configured addresses and simulation ports are listed separately.</p>' +
+    '<div class="resourcePanes"><section><h3>Available resources</h3>' + line(sel(filter, ['All', ...types],
+      v => filter = v), sel(sourceFilter, ['All sources', 'Rack probe', 'Configured', 'Adapter address',
+      'Limits file', 'Simulation'
+    ], v => sourceFilter = v)) +
+    '<div id="resources">' + (rows.length ? table(['Type', 'Address', 'Source', ''], rows.map(r => [r.type,
+      esc(r.port), r.source, used.has(r.port.toLowerCase()) ? 'Assigned' : btn('Select', () =>
+        assignChannel(r))
+    ])) : '<p>No matching resources. Try another filter or enter a manual address.</p>') +
+    '</div></section>' +
+    '<section><h3>Sequence channels · ' + p.channels.length +
+    '</h3><p>Each resource can be assigned once. Change a channel name here.</p>' +
+    (p.channels.length ? table(['Name', 'Resource', 'Color', ''], p.channels.map((c, i) => [
+      input(c.name, v => {
+        if (!v.trim()) throw Error('Enter a name');
+        c.name = v.trim()
+      }, 'Channel name'), esc(c.port), c.type === 'Digital' ?
+      `<input type="color" value="${channelColor(c)}" data-change="${hook(v=>c.color=v)}">` : '—',
+      btn('View', () => {
+        ci = i;
+        showNewTrack = true;
+        go(0)
+      }) + btn('Delete', () => {
+        if (p.pulses.some(x => x.ch === c.id)) throw Error('Remove attached pulses first');
+        if (confirm('Delete ' + c.name + ' and its sequence data?')) p.channels.splice(i, 1)
+      }, 'red')
+    ])) : '<p>No channels assigned.</p>') + '</section></div>'
 }
 
 function overrides() {
@@ -540,11 +694,31 @@ function overrides() {
         true) : 'Follow sequence']))
 }
 
+function envelopeStack(c, fs) {
+  const details = c.type === 'RWG' ?
+    '<p>Single tone · amplitude in FS · carrier in MHz · phase offset in degrees</p>' : '';
+  return details + '<div class="envelopes">' + fs.map(k => {
+    const row = '<div class="envTitle"><b>' + esc(laneNames[k]) + '</b><small>' + esc(units[k]) +
+      '</small></div>';
+    return '<div class="env ' + (key === k ? 'current' : '') + '" style="--accent:' + accents[k] +
+      '" data-click="' + hook(() => key = k) + '">' + row + '<div>' + trace(c, k, null, true) +
+      '</div></div>'
+  }).join('') + '</div>'
+}
+
 function waves() {
   let t = pages[page],
     cs = p.channels.filter(c => c.type === t),
     c = cs.includes(p.channels[ci]) ? p.channels[ci] : cs[0];
-  if (!c) return btn('+ Add ' + t, () => addChannel(t));
+  if (!c) return btn('Add ' + t + ' in Channel Manager', () => {
+    filter = t;
+    sourceFilter = 'All sources';
+    go(8)
+  });
+  if (!p.steps.length) return btn('Add first timestep', () => {
+    addStep();
+    go(0)
+  });
   ci = p.channels.indexOf(c);
   let fs = fields(t);
   if (!fs.includes(key)) key = fs[0];
@@ -552,8 +726,7 @@ function waves() {
       x => x.id === id)), ...fs.map(k => btn(k, () => key = k, k === key ? 'active' : '')), btn('Override',
       () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active. Graph shows forced output.' :
       ' · Right-click a number to link a variable. Time axis follows timestep durations.') +
-    '</p><div class="wave-label">' + esc(c.name) + ' — ' +
-    esc(key) + '</div>' + trace(c, key, null, true) + table(['Timestep', 'Duration (ms)', 'Shape', key +
+    '</p>' + envelopeStack(c, fs) + table(['Timestep', 'Duration (ms)', 'Shape', key +
       ' start', key + ' end', 'Preview'
     ], p.steps.map((s, i) => {
       let v = c.cells[s.id][key];
@@ -581,8 +754,9 @@ function traces() {
 }
 
 function simulate(list) {
+  if (!plan) throw Error(err || 'Add a channel and a timestep first.');
   if (serverToken) return startQueue(list ? "list" : "current", false);
-  if (!plan) throw Error(err);
+  if (!plan) throw Error(err || 'Add a channel and a timestep first.');
   let jobs = list ? Array.from({
       length: plan.count
     }, (_, i) => compile(p, i)) : [plan],
@@ -632,6 +806,8 @@ const plotSizes = new ResizeObserver(entries => {
 
 function render() {
   upgradeLists(p);
+  const ey = document.querySelector('.envelopes')?.scrollTop || 0;
+  let resourceScroll = $('resources')?.scrollTop || 0;
   let old = $('matrix'),
     sx = old?.scrollLeft || 0,
     sy = old?.scrollTop || 0,
@@ -642,28 +818,16 @@ function render() {
   si = Math.min(si, p.steps.length - 1);
   ci = Math.min(Math.max(0, ci), p.channels.length - 1);
   try {
-    plan = compile(p);
+    plan = p.channels.length && p.steps.length ? compile(p) : null;
+    if (!plan) resolveVariables(p, p.iteration);
     err = ''
   } catch (e) {
     plan = null;
     err = e.message
   }
-  $('menu').innerHTML = btn('File ▾', () => menu('File', btn('New sequence', () => replace({
-        version: 1,
-        name: 'Untitled',
-        notes: '',
-        iteration: 0,
-        channels: [],
-        vars: [],
-        pulses: [],
-        steps: [{
-          id: uid(),
-          name: 'Start',
-          ms: 1,
-          enabled: true,
-          group: ''
-        }]
-      })) + btn('RF0 amplitude scan', () => replace(benchScan())) + btn('RF0 bench test', () => replace(
+  $('menu').innerHTML = btn('File ▾', () => menu('File', btn('New sequence', () => replace(emptySequence())) +
+      btn('Restore last autosave', () => replace(JSON.parse(saved)), '', !saved) + btn('RF0 amplitude scan',
+        () => replace(benchScan())) + btn('RF0 bench test', () => replace(
         rfTest())) + btn('Load example', () => replace(example())) +
       btn('Open JSON…', () => $('load').click()) + btn('Save sequence JSON', save) + btn(
         'Export Weiyi plan', () => download(plan, 'plan.json'), '', !plan))) + btn('Run ▾', () => menu(
@@ -679,15 +843,26 @@ function render() {
   let content = [sequence, overrides, waves, waves, waves, traces, variables, pulses, channels, eventPage,
     hardwarePage, runPage
   ][page]();
+  $('main').className = page === 0 ? 'workspace' : '';
   $('main').innerHTML = (err ? '<div class="msg">' + esc(err) + '</div>' : '') + (page ?
     '<section class="box" id="box">' + content + '</section>' : content);
   plotSizes.disconnect();
   for (const label of document.querySelectorAll('.box svg text:first-of-type'))
     plotSizes.observe(label.ownerSVGElement);
-  $('matrix')?.scrollTo(sx, sy);
+  $('matrix')?.scrollTo(scrollEnd ? $('matrix').scrollWidth : sx, sy);
+  scrollEnd = false;
+  $('resources')?.scrollTo(0, resourceScroll);
+  if (page === 0 && showNewTrack) {
+    document.querySelectorAll('.timeline .first')[ci]?.scrollIntoView({
+      block: 'nearest'
+    });
+    showNewTrack = false
+  }
   $('box')?.scrollTo(bx, by);
+  document.querySelector('.envelopes')?.scrollTo(0, ey);
   $('foot').innerHTML = '<span id="state" class="status">' + (plan ? 'Ready · ' + plan.total / 1000 + ' ms' :
-      'Check inputs') + '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
+      (err ? 'Check inputs' : 'Empty sequence')) +
+    '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + btn('Run Current Iteration', () =>
       simulate(false), 'blue', !plan) + btn('Run list  F12', () => simulate(true), '', !plan) + btn('Pause',
@@ -701,6 +876,7 @@ document.onkeydown = e => {
     e.preventDefault();
     act(() => {
       if (k === 'F11') return go(10);
+      if ((k === 'F9' || k === 'F12') && !plan) return;
       if (k === 'F9') {
         p.iteration = 0;
         plan = compile(p)
