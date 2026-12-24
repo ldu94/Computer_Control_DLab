@@ -1,0 +1,598 @@
+* {
+  box-sizing: border-box
+}
+
+body {
+  margin: 0;
+  background: #f0f0f0;
+  color: black;
+  font: 11px "Microsoft Sans Serif", Tahoma, Arial, sans-serif;
+  height: 100vh;
+  min-width: 850px;
+  display: flex;
+  flex-direction: column
+}
+
+header,
+nav,
+footer,
+#tabs,
+.body,
+.line,
+aside {
+  display: flex;
+  align-items: center
+}
+
+header {
+  background: #e3e3e3;
+  padding: 0 8px 0 1px;
+  height: 25px;
+  flex: none
+}
+
+.space {
+  flex: 1
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: black;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid #7f9db9;
+  border-radius: 0;
+  background: white
+}
+
+button {
+  border: 1px solid #777;
+  background: linear-gradient(#fff, #e3e3e3);
+  border-radius: 2px;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap
+}
+
+button:hover {
+  border-color: #2264a7;
+  background: #e0efff
+}
+
+button:active,
+.active,
+.blue {
+  background: #d6e5f6;
+  border-color: #3468a4
+}
+
+button:disabled {
+  color: #999;
+  border-color: #bfbfbf
+}
+
+nav button {
+  background: transparent;
+  border-color: transparent;
+  padding: 3px 8px
+}
+
+#tabs {
+  border-bottom: 1px solid #999;
+  padding: 3px 0 0 4px;
+  overflow: auto;
+  flex: none;
+  align-items: end
+}
+
+#tabs button {
+  border: 1px solid #aaa;
+  border-bottom: none;
+  border-radius: 2px 2px 0 0;
+  padding: 4px 9px;
+  background: linear-gradient(#fafafa, #e5e5e5)
+}
+
+#tabs .active {
+  background: white;
+  padding: 6px 11px 5px;
+  border-top: 2px solid royalblue
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  background: white;
+  padding: 5px;
+  border: 1px solid #aaa;
+  border-top: none;
+  margin: 0 3px
+}
+
+.body {
+  align-items: stretch;
+  flex: 1;
+  min-height: 0
+}
+
+.rail {
+  width: 144px;
+  flex: none;
+  overflow: auto;
+  padding: 4px 12px 2px 4px;
+  text-align: center
+}
+
+.rail>button {
+  display: block;
+  width: 100%;
+  height: 31px;
+  margin-bottom: 6px;
+  padding: 3px
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0
+}
+
+.rail label {
+  margin: 12px 0
+}
+
+.rail input,
+.rail textarea {
+  width: 100%
+}
+
+.line {
+  gap: 6px;
+  margin: 6px 0;
+  justify-content: center
+}
+
+.rail .line input {
+  width: 50px
+}
+
+.scroll {
+  overflow: auto;
+  flex: 1
+}
+
+table {
+  border-spacing: 0;
+  width: 100%
+}
+
+th,
+td {
+  padding: 4px;
+  border-bottom: 1px solid #bbb;
+  border-right: 1px solid #bbb;
+  text-align: left;
+  font-weight: 400
+}
+
+th {
+  background: #eee
+}
+
+thead {
+  position: sticky;
+  top: 0;
+  z-index: 3
+}
+
+.grid {
+  table-layout: fixed
+}
+
+.grid th,
+.grid td {
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis
+}
+
+.grid thead th {
+  background: white;
+  border: none
+}
+
+.grid th:first-child {
+  position: sticky;
+  left: 0;
+  width: 153px;
+  z-index: 2
+}
+
+.labels,
+.column {
+  display: grid;
+  grid-template-rows: repeat(8, 20px);
+  gap: 3px;
+  padding: 1px 0 7px
+}
+
+.labels {
+  text-align: right;
+  padding-right: 6px;
+  line-height: 20px
+}
+
+.column>* {
+  width: 100%;
+  height: 20px;
+  min-width: 0
+}
+
+.column button {
+  border-radius: 0;
+  padding: 0
+}
+
+.column .num {
+  background: white;
+  border: none;
+  text-align: left;
+  padding-left: 5px
+}
+
+.num span {
+  float: right;
+  background: #ff8000;
+  color: purple;
+  padding: 1px 5px
+}
+
+.chosen .num {
+  background: tan
+}
+
+.column .enabled {
+  background: royalblue;
+  color: white;
+  font-weight: bold
+}
+
+.column .disabled {
+  background: black;
+  color: white
+}
+
+.selector select {
+  background: royalblue;
+  color: white;
+  width: 100%;
+  height: 20px;
+  padding: 0 2px;
+  border-color: white
+}
+
+.selector option {
+  color: black;
+  background: white
+}
+
+.grid tbody td {
+  text-align: center;
+  cursor: pointer;
+  height: 19px;
+  border: solid black;
+  border-width: 0 1px 1px 0
+}
+
+.grid .label {
+  padding: 0 6px;
+  text-align: right;
+  border-right: 1px solid black;
+  background: white;
+  cursor: pointer
+}
+
+.label i {
+  font-style: normal;
+  float: left
+}
+
+.grid .Digital,
+.grid .high {
+  background: var(--row);
+  color: white
+}
+
+.grid .low {
+  background: white
+}
+
+.grid .partial {
+  background: repeating-linear-gradient(130deg, var(--row) 0 1px, white 1px 4px);
+  text-shadow: 1px 1px white
+}
+
+.grid .trace,
+.box td svg {
+  background-color: #000;
+  background-image: radial-gradient(#132958 .6px, transparent .8px);
+  background-size: 3px 3px
+}
+
+.grid .trace {
+  height: 46px;
+  border-right: 0;
+  border-bottom: 1px solid gray
+}
+
+.grid td svg {
+  display: block;
+  width: 100%;
+  height: 45px
+}
+
+.grid .divider {
+  background: #efefef;
+  border: solid #888;
+  border-width: 1px 0;
+  padding: 3px 6px;
+  cursor: default
+}
+
+.grid .off {
+  background: #777
+}
+
+.grid td.pick {
+  outline: 1px dashed #f80;
+  outline-offset: -2px
+}
+
+.grid td:hover {
+  outline: 1px solid skyblue;
+  outline-offset: -2px
+}
+
+.grid .label:hover {
+  background: black;
+  color: white
+}
+
+aside {
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  flex: none;
+  border-top: 1px solid #999;
+  padding: 4px;
+  background: #eee
+}
+
+aside label,
+aside .line,
+aside h3,
+aside h2,
+aside p {
+  margin: 0
+}
+
+aside label {
+  flex-direction: row;
+  align-items: center
+}
+
+aside input {
+  width: 85px
+}
+
+aside .line input {
+  width: 66px
+}
+
+aside hr {
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-top: 1px solid #ccc
+}
+
+aside p.muted {
+  display: none
+}
+
+h2,
+h3 {
+  font-size: 12px;
+  font-weight: bold
+}
+
+p {
+  margin: 6px 0
+}
+
+footer {
+  padding: 3px 6px;
+  gap: 6px;
+  flex: none
+}
+
+footer input {
+  width: 45px
+}
+
+progress {
+  height: 12px;
+  width: 140px
+}
+
+.box {
+  padding: 5px;
+  overflow: auto
+}
+
+.box>.line {
+  justify-content: flex-start
+}
+
+.box table {
+  margin: 8px 0;
+  border-left: 1px solid #bbb;
+  border-top: 1px solid #bbb
+}
+
+.box td input,
+.box td select {
+  width: 115px
+}
+
+.box tr:hover {
+  background: #eff6ff
+}
+
+.box svg {
+  display: block;
+  width: 100%;
+  height: 100%
+}
+
+.box>svg {
+  height: 210px
+}
+
+.box h3 {
+  margin-top: 16px
+}
+
+.msg,
+.red {
+  color: darkred
+}
+
+.msg {
+  padding: 5px;
+  background: #ffe7cf
+}
+
+.now .num {
+  background: chartreuse
+}
+
+dialog {
+  border: 1px solid gray;
+  padding: 10px;
+  background: #eee;
+  min-width: 200px
+}
+
+dialog button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 3px
+}
+
+dialog::backdrop {
+  background: #0002
+}
+
+.selector:not(.continued) select {
+  background: #a9b7e1;
+  color: black
+}
+
+.grid .pulsed {
+  box-shadow: inset 0 0 0 1px white;
+  text-align: left;
+  padding-left: 4px
+}
+
+.box td input[type=color] {
+  width: 40px;
+  vertical-align: middle;
+  margin-right: 4px
+}
+
+/* WinForms design sizes in points at the browser's default zoom. */
+body {
+  font-family: "Microsoft Sans Serif", Tahoma, Arial, sans-serif;
+  font-size: 8.25pt;
+  font-weight: 400
+}
+
+label,
+button,
+input,
+select,
+textarea,
+th,
+td,
+h2,
+h3,
+small,
+footer,
+header {
+  font: inherit;
+  letter-spacing: normal
+}
+
+.grid .label {
+  font-size: 8.25pt;
+  text-align: right
+}
+
+.grid .label i {
+  font: inherit;
+  text-align: left
+}
+
+.grid td.pulsed,
+.grid td.partial {
+  font-size: 8pt
+}
+
+.column .num span {
+  font-size: 6.75pt
+}
+
+.column .enabled,
+.column .disabled {
+  font-weight: 700
+}
+
+.wave-label {
+  font-size: 12pt;
+  font-weight: 400;
+  margin: 8px 0 4px
+}
+
+svg text {
+  font: 10pt Arial, sans-serif
+}
+
+aside h2,
+aside h3 {
+  font-weight: 400
+}
+
+.rail {
+  width: 167px
+}
+
+.rail label {
+  align-items: stretch
+}
+
+.rail>button {
+  height: 32px
+}
+
+.rail textarea {
+  text-align: left
+}

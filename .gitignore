@@ -1,0 +1,6 @@
+__pycache__/
+.DS_Store
+plan.json
+sequence.json
+limits.json
+wys.py
