@@ -256,6 +256,31 @@ e.g. Cooling AOM|例如 冷却光 AOM
 No vendor rack probe. Slots 1 and 3 are configured only.|未安装厂商机架探测程序。插槽 1 和 3 仅为配置值。
 Install pyserial for full serial identification.|安装 pyserial 以获取完整的串口信息。
 No matching resources. Try another filter or enter a manual address.|没有匹配的资源。请更改筛选条件或手动输入地址。
+Pre-trigger|预触发
+Advance a camera or shutter edge|提前触发相机或快门
+Lead (µs)|提前量 (µs)
+End mode|结束方式
+Fixed width|固定脉宽
+Through step end|保持至时间步结束
+Active level|有效电平
+On conflict|冲突处理
+Block run|阻止运行
+Pre-trigger wins|预触发优先
+Skip entire trigger|跳过整个触发
+Skipped|已跳过
+Base level in this step|本步基础电平
+The leading edge occurs before this step. Width starts at that edge.|前沿位于此时间步之前，脉宽从前沿开始计算。
+Priority replaces only the overlap and can split or merge earlier pulses. It cannot guarantee a fresh edge.|优先模式仅覆盖重叠区间，可能分割或合并已有脉冲，无法保证产生新边沿。
+Affected steps|受影响的时间步
+Requested interval|请求区间
+Step starts at|时间步起点
+First affected iteration|首次受影响的迭代
+Amber shows the request. Green shows the resolved TTL. The dashed line marks the step start.|橙色表示请求区间，绿色表示实际计算的 TTL 电平，虚线为时间步起点。
+No leading edge|无前沿
+No trailing edge|无后沿
+Initial level unknown at sequence start|序列开始前的电平未知
+Drag to insert between steps|拖动以插入其他时间步之间
+Reset to default low|恢复默认低电平
 Step output|时间步输出
 Inherit the previous endpoint|延续上一步终值
 Hold one RF tone|保持单频射频输出

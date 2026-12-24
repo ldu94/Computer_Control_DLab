@@ -11,6 +11,7 @@ const devices = [
   ['wave', 'Shaped RF pulse', 'RWG', 'Draw the amplitude envelope'],
   ['evap', 'Evaporation ramp', 'RWG', 'Exponential amplitude decay'],
   ['bank', 'Multi-tone synth', 'RWG', 'Up to 32 simultaneous RF tones'],
+  ['pre', 'Pre-trigger', 'Digital', 'Advance a camera or shutter edge'],
   ['train', 'Pulse train', 'Digital', 'Delay, width, period and count']
 ];
 const rackable = c => devices.some(d => d[2] === c.type);
@@ -23,7 +24,8 @@ function slotTitle(cell, c) {
 }
 
 function slotButton(c, s) {
-  return btn('▦ &nbsp;' + (c.cells[s.id].rack ? userLabel(c.cells[s.id].rack.name) : esc(slotTitle(c.cells[s.id], c))), () => openRack(c, s), 'slot')
+  return btn('▦ &nbsp;' + (c.cells[s.id].rack ? userLabel(c.cells[s.id].rack.name) : esc(slotTitle(c.cells[s
+    .id], c))), () => openRack(c, s), 'slot')
 }
 
 function openRack(c, s) {
@@ -76,6 +78,16 @@ function openRack(c, s) {
       name: title + ' · ' + (p.steps.indexOf(s) + 1),
       kind: id
     };
+    if (id === 'pre') {
+      draft.TTL = original.TTL;
+      Object.assign(draft.rack, {
+        gate: [100, 100],
+        level: 1,
+        untilEnd: false,
+        policy: 'block'
+      });
+      return
+    }
     if (id === 'train') {
       draft.rack.gate = [0, 10, 100, 4];
       return
@@ -166,10 +178,45 @@ function openRack(c, s) {
   function controls() {
     if (mode === 'continue')
       return '<p>Follow all parameters from the previous enabled step, including an active tone bank.</p>';
+    if (mode === 'pre') {
+      const r = draft.rack;
+      const choose = (label, key, items) => '<label>' + tr(label) + '<select data-do="' +
+        (actions.push(v => {
+          r[key] = items[+v][0]
+        }) - 1) + '">' + items.map(([v, text], i) =>
+          '<option value="' + i + '" ' + (v === r[key] ? 'selected' : '') + '>' + tr(text) + '</option>')
+        .join('') + '</select></label>';
+      return '<p>' + tr('The leading edge occurs before this step. Width starts at that edge.') + '</p>' +
+        row(number(r.gate, 0, 'Lead (µs)'), choose('End mode', 'untilEnd', [
+            [false, 'Fixed width'],
+            [true, 'Through step end']
+          ]),
+          r.untilEnd ? '' : number(r.gate, 1, 'Width (µs)'), choose('Active level', 'level', [
+            [1, 'High'],
+            [0, 'Low']
+          ])) +
+        row(choose('On conflict', 'policy', [
+            ['block', 'Block run'],
+            ['force', 'Pre-trigger wins'],
+            ['skip', 'Skip entire trigger']
+          ]),
+          '<label>' + tr('Base level in this step') + '<select data-do="' + (actions.push(v => draft.TTL = +
+            v) - 1) + '">' + [0, 1].map(v => '<option value="' + v + '" ' + (draft.TTL === v ? 'selected' :
+            '') + '>' + tr(v ? 'High' : 'Low') + '</option>').join('') + '</select></label>') +
+        '<p>' + tr(
+          'Priority replaces only the overlap and can split or merge earlier pulses. It cannot guarantee a fresh edge.'
+          ) + '</p>'
+    }
     if (mode === 'train') return row(...['Delay (µs)', 'Width (µs)', 'Period (µs)', 'Count'].map((x, i) =>
       number(draft.rack.gate, i, x)));
-    if (digital) return row(...['Low', 'High'].map((x, i) => button(x, () => draft.TTL = i, draft.TTL === i ?
-      'blue' : '')));
+    if (digital) return row(...['Low', 'High'].map((x, i) => button(x, () => {
+        draft.TTL = i;
+        draft.ttlSet = true
+      }, draft.TTL === i ? 'blue' : '')),
+      button(tr('Reset to default low'), () => {
+        draft.TTL = 0;
+        draft.ttlSet = false
+      }));
     if (rf && (mode === 'hold' || mode === 'sine')) return row(number(draft.MHz, 0, 'Frequency MHz'),
       number(draft.Amplitude, 0, 'Amplitude FS'), number(draft['Phase °'], 0, 'Phase °'));
     if (mode === 'hold') return row(...keys.map(k => number(draft[k], 0, laneNames[k] + ' · ' + units[k])));
@@ -202,7 +249,8 @@ function openRack(c, s) {
     const scroll = dialog.querySelector('.rackBody')?.scrollTop || 0;
     actions = [];
     inputs = [];
-    const tile = ([id, title, , help]) => button('<b>' + (id.startsWith('saved:')?userLabel(title):esc(title)) + '</b><small>' + esc(help) + '</small>',
+    const tile = ([id, title, , help]) => button('<b>' + (id.startsWith('saved:') ? userLabel(title) : esc(
+        title)) + '</b><small>' + esc(help) + '</small>',
       () => selectDevice(id), mode === id ? 'chosenDevice' : '');
     dialog.innerHTML = '<div class="rackHeader"><b>Goreblaster &nbsp; / &nbsp; ' + type + '</b><span>' + esc(c
         .name) + ' &nbsp; › &nbsp; ' + esc(s.name) + ' · ' + esc(s.ms) + ' ms</span>' + button('×', () =>
@@ -224,16 +272,17 @@ function openRack(c, s) {
     localize(dialog)
   }
 
-  function compileDraft() {
+  function compileDraft(review = false) {
     if (draft.rack && !draft.rack.name.trim()) throw Error('Name this plug-in.');
     const q = clone(p),
       ch = q.channels.find(x => x.id === c.id);
     ch.cells[s.id] = draft;
     ch.override = null;
     q.steps.find(x => x.id === s.id).enabled = true;
-    const compiled = compile(q);
+    const compiled = compile(q, q.iteration, review);
     const frames = compiled.frames.filter(f => f.step === s.id);
     return {
+      compiled,
       frames,
       j: q.channels.indexOf(ch)
     }
@@ -260,8 +309,9 @@ function openRack(c, s) {
     try {
       const {
         frames,
+        compiled,
         j
-      } = compileDraft(), f = frames[0], r = f.out[j], tones = r.tones;
+      } = compileDraft(true), f = frames[0], r = f.out[j], tones = r.tones;
       let html = '';
       if (tones) {
         const carrier = r.values.MHz[0],
@@ -299,6 +349,29 @@ function openRack(c, s) {
             }, (_, i) => sample(amp, (start + duration * i / 512) / f.span) *
             Math.sin(2 * Math.PI * (freq * duration * i / 512 + phase / 360))));
         html += plot('Envelope · full step · ' + f.span + ' µs · FS', accents.Amplitude, envelope)
+      } else if (mode === 'pre') {
+        const e = compiled.triggers.find(t => t.anchor === s.id && t.ch === c.id);
+        if (e.invalid) throw Error(e.error);
+        const pad = Math.max(1, Math.ceil((e.end - e.start) * .15));
+        const from = Math.max(0, e.start - pad),
+          to = Math.min(compiled.total, Math.max(f.origin, e.end) + pad);
+        const X = t => 680 * (t - from) / (to - from);
+        const path = compiled.frames.filter(t => t.start < to && from < t.end).map((t, i) =>
+          (i ? 'L' : 'M') + X(Math.max(from, t.start)) + ' ' + (t.out[j].values.TTL ? 9 : 54) + 'H' + X(Math
+            .min(to, t.end))).join('');
+        const affected = compiled.steps.filter(t => t.start < e.end && t.end > e.start).map(t => esc(t.name));
+        const warnings = compiled.triggers.filter(t => t.ch === c.id && t.issues.length);
+        html = '<div class="rackPlot"><small>' + tr('Requested interval') + ' ' + e.start + '–' + e.end +
+          ' µs · ' + tr('Step starts at') + ' ' + f.origin +
+          ' µs</small><svg viewBox="0 0 680 62" preserveAspectRatio="none"><rect x="' + X(e.start) +
+          '" width="' + (X(e.end) - X(e.start)) +
+          '" height="62" fill="#ffb64438"/><path d="M' + X(f.origin) +
+          ' 0V62" stroke="#eee" stroke-dasharray="4 3"/><path d="' + path +
+          '" fill="none" stroke="#66e2ce" stroke-width="2"/></svg></div><p>' + tr(
+            'Amber shows the request. Green shows the resolved TTL. The dashed line marks the step start.') +
+          '</p><p>' + tr('Affected steps') + ' · ' + affected.join(' → ') + '</p>' +
+          warnings.map(t => '<div class="ttlNotice ' + (t.blocked ? 'blocked' : '') + '">' + esc(
+            triggerSummary(t)) + '</div>').join('')
       } else if (digital) {
         const span = f.span;
         const path = frames.map((a, i) => (i ? 'L' : 'M') + ((a.start - f.origin) * 680 / span) + ' ' + (a
@@ -329,9 +402,19 @@ function openRack(c, s) {
 
   function apply() {
     try {
-      compileDraft()
+      if (digital && mode === 'hold') draft.ttlSet = draft.ttlSet !== false;
+      if (digital) {
+        // Allow one offending cell to be repaired while other conflicts remain.
+        const {
+          compiled
+        } = compileDraft(true);
+        const blocked = compiled.triggers.find(t => t.blocked && t.ch === c.id && t.anchor === s.id);
+        if (blocked) throw Error(blocked.error)
+      } else compileDraft()
     } catch (e) {
       preview();
+      $('rackMessage').textContent = e.message;
+      $('rackMessage').className = 'red';
       return
     }
     dialog.close();

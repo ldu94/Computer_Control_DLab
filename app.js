@@ -29,7 +29,7 @@ let p = emptySequence(),
   future = [],
   events = [],
   callbacks = [],
-  plan, err = '',
+  timingReview, plan, err = '',
   timer = null,
   filter = 'All',
   saved = '';
@@ -55,7 +55,9 @@ const edit = (o, k) => Array.isArray(o) && typeof k === 'number' ? parameter(o, 
   k === 'ms' ? parameter(o, k, 'Duration (ms)') : k === 'a' || k === 'b' ? parameter(o, k, k === 'a' ?
     'Start offset (µs)' : 'End offset (µs)') : input(o[k], v => o[k] = v, k),
   choose = (o, k, items) => sel(o[k], items, v => o[k] = v);
-const idList = l => Object.assign(l.map(x => [x.id, x.name]),{names:true}),
+const idList = l => Object.assign(l.map(x => [x.id, x.name]), {
+    names: true
+  }),
   table = (h, rows) => '<table><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') +
   '</tr></thead><tbody>' + rows.map(r => '<tr>' + r.map(x => '<td>' + x + '</td>').join('') + '</tr>').join(
     '') + '</tbody></table>';
@@ -174,7 +176,7 @@ function save() {
 function replace(q) {
   if (!Array.isArray(q.steps) || !Array.isArray(q.channels) || !Array.isArray(q.vars) || !Array.isArray(q
       .pulses)) throw Error('Invalid sequence file');
-  if (q.steps.length) compile(q);
+  if (q.steps.length) compile(q, q.iteration, true);
   else compile({
     ...q,
     steps: [{
@@ -239,19 +241,96 @@ function addStep(copy = false, at = si + 1) {
 function delStep() {
   let s = p.steps[si];
   if (p.pulses.some(x => [x.start, x.end].includes(s.id))) throw Error('Reassign pulse anchors first.');
-  if (confirm(language==='en'?'Delete ' + s.name + '?':'删除时间步“'+s.name+'”？')) {
+  if (confirm(language === 'en' ? 'Delete ' + s.name + '?' : '删除时间步“' + s.name + '”？')) {
     p.steps.splice(si, 1);
     for (let c of p.channels) delete c.cells[s.id];
     si = Math.min(si, p.steps.length - 1)
   }
 }
 
-function move(d) {
-  if (p.steps[si + d]) {
-    let s = p.steps.splice(si, 1)[0];
-    si += d;
-    p.steps.splice(si, 0, s)
+// The gap is a boundary in the original array, before the source is removed.
+function insertAtGap(from, gap) {
+  const to = gap - (from < gap ? 1 : 0);
+  if (from < 0 || to < 0 || to >= p.steps.length || to === from) return;
+  p.steps.splice(to, 0, p.steps.splice(from, 1)[0]);
+  si = to;
+  revealStep = true
+}
+let draggedStep = null,
+  revealStep = false;
+
+function clearDrop() {
+  document.querySelectorAll('.dropLeft,.dropRight').forEach(el => el.classList.remove('dropLeft',
+    'dropRight'))
+}
+
+function gapAt(e) {
+  const headers = [...document.querySelectorAll('#matrix [data-step]')];
+  const idx = headers.findIndex(el => {
+    const b = el.getBoundingClientRect();
+    return e.clientX < b.left + b.width / 2
+  });
+  return idx < 0 ? headers.length : idx
+}
+document.addEventListener('dragstart', e => {
+  const ruler = e.target.closest('.ruler');
+  if (!ruler) return;
+  draggedStep = p.steps[+ruler.parentElement.dataset.step].id;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', draggedStep);
+  ruler.classList.add('dragging')
+});
+document.addEventListener('dragover', e => {
+  if (!draggedStep) return;
+  clearDrop();
+  const matrix = e.target.closest('#matrix');
+  if (!matrix) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const bounds = matrix.getBoundingClientRect();
+  if (e.clientX > bounds.right - 36) matrix.scrollLeft += 25;
+  if (e.clientX < bounds.left + 242) matrix.scrollLeft -= 25;
+  const gap = gapAt(e);
+  matrix.querySelectorAll('tr').forEach(row => row.cells[1 + Math.min(gap, p.steps.length - 1)]?.classList
+    .add(gap === p.steps.length ? 'dropRight' : 'dropLeft'))
+});
+document.addEventListener('drop', e => {
+  if (!draggedStep) return;
+  e.preventDefault();
+  const from = p.steps.findIndex(s => s.id === draggedStep);
+  draggedStep = null;
+  clearDrop();
+  if (e.target.closest('#matrix')) {
+    const gap = gapAt(e);
+    act(() => insertAtGap(from, gap))
   }
+});
+document.addEventListener('dragend', () => {
+  draggedStep = null;
+  clearDrop();
+  document.querySelector('.dragging')?.classList.remove('dragging')
+});
+
+function triggerSummary(t) {
+  const status = t.blocked ? 'Blocked' : t.skipped ? 'Skipped' : t.issues.length ? 'Pre-trigger wins' :
+    'Pre-trigger';
+  return [t.name, t.start + '–' + t.end + ' µs', tr(status), ...t.issues.map(tr)].join(' · ')
+}
+
+function triggerRows() {
+  const rows = timingReview?.triggers || [];
+  if (!rows.length) return '';
+  return '<h3>' + tr('Pre-trigger') + '</h3>' + rows.map(t => {
+    const c = p.channels.find(x => x.id === t.ch),
+      s = p.steps.find(x => x.id === t.anchor);
+    return '<div class="ttlNotice ' + (t.blocked ? 'blocked' : '') + '">' + btn(esc(c.name + ' › ' + s
+        .name), () => openRack(c, s)) +
+      ' ' + esc(triggerSummary(t)) + '</div>'
+  }).join('')
+}
+
+function move(d) {
+  insertAtGap(si, si + (d > 0 ? 2 : -1))
 }
 
 function stepMenu(i) {
@@ -481,7 +560,10 @@ function pickVariable(e, o, k, label) {
 }
 
 function cellEdit(c, x, constant = false) {
-  if (c.type === 'Digital') return line(...['Low · 0', 'High · 1'].map((n, i) => btn(n, () => x.TTL = i, x
+  if (c.type === 'Digital') return line(...['Low · 0', 'High · 1'].map((n, i) => btn(n, () => {
+      x.TTL = i;
+      x.ttlSet = true
+    }, x
     .TTL === i ? 'blue' : '')));
   if ('Command' in x) return lab('Device command', edit(x, 'Command'));
   return fields(c.type).map(k => {
@@ -675,6 +757,26 @@ function track(c, j) {
         const pulse = p.pulses.find(q => q.ch === c.id && (q.start === s.id || q.end === s.id));
         contents = mixed ? trace(c, k, s.id) : '';
         contents += '<span>' + esc(pulse?.name || (mixed ? 'Pulse' : a[0] ? 'High' : 'Low')) + '</span>'
+        const timing = timingReview?.steps.find(t => t.id === s.id);
+        if (timing) {
+          const triggers = timingReview.triggers.filter(t => t.ch === c.id && (t.anchor === s.id || t.start <
+            timing.end && timing.start < t.end));
+          if (triggers.length) {
+            hint = triggers.map(triggerSummary).join('\n');
+            cls += ' hasTrigger';
+            contents += triggers.map(t => {
+              const left = 100 * Math.max(0, t.start - timing.start) / timing.us;
+              const width = 100 * (Math.min(t.end, timing.end) - Math.max(t.start, timing.start)) / timing
+                .us;
+              return width > 0 ? '<i class="leadBand ' + (t.blocked || t.skipped ? 'omitted' : '') +
+                '" style="left:' + left + '%;width:' + width + '%"></i>' : ''
+            }).join('');
+            const t = triggers.find(t => t.issues.length) || triggers[0];
+            contents += btn((t.issues.length ? '⚠ ' : '↶ ') + t.lead + ' µs', () => openRack(c, p.steps.find(
+                x => x.id === t.anchor)),
+              'leadTag ' + (t.issues.length ? 'warn' : ''))
+          }
+        }
       } else if (k === 'Command') contents = esc(v);
       else {
         contents = trace(c, k, s.id) + '<small>' + laneValue(c, k, i) + '</small>';
@@ -683,7 +785,7 @@ function track(c, j) {
       if (firstRow && rackable(c)) contents += slotButton(c, s);
       const picked = active && si === i && (lane === k || !fs.includes(lane) && firstRow);
       rows +=
-        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(rf||x.rack)openRack(c,s);else if(digital&&s.enabled&&!c.override)x.TTL=1-x.TTL})}">${contents}</td>`
+        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(rf||x.rack)openRack(c,s);else if(digital&&s.enabled&&!c.override){x.TTL=1-x.TTL;x.ttlSet=true}})}">${contents}</td>`
     }
     rows += '<td class="tail"></td></tr>'
   }
@@ -713,7 +815,7 @@ function sequence() {
   for (const [i, s] of p.steps.entries()) {
     const timing = plan?.steps.find(q => q.id === s.id);
     heads +=
-      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" data-click="${hook(()=>si=i)}"><b>${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${parameter(s,'ms','Duration (ms)')} ms ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div></th>`
+      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" draggable="true" title="Drag to insert between steps" data-click="${hook(()=>si=i)}"><b>⠿ ${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${parameter(s,'ms','Duration (ms)')} ms ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div></th>`
   }
   let html = toolbar + '<div id="matrix" class="arrange"><table class="timeline" style="width:' + (224 + n *
       zoom + 58) + 'px"><colgroup><col style="width:224px">' + p.steps.map(() => '<col style="width:' + zoom +
@@ -764,14 +866,16 @@ function pulses() {
   let digital = idList(p.channels.filter(c => c.type === 'Digital')),
     st = idList(p.steps);
   return '<h2>TTL pulses</h2><p>Anchor the leading edge to the start of a step and the trailing edge to the end of a step. A negative offset advances an edge. A positive offset delays it. Outside the pulse the grid value applies.</p>' +
-    btn('+ Add pulse', () => pulse(p.channels.find(c => c.type === 'Digital')), 'blue') + table(['Name',
+    triggerRows() + btn('+ Add pulse', () => pulse(p.channels.find(c => c.type === 'Digital')), 'blue') +
+    table(['Name',
       'Channel', 'Start step', 'Pre / delay (µs)', 'End step', 'Post / advance (µs)', 'Level', 'Width', ''
     ], p.pulses.map((x, i) => [edit(x, 'name'), choose(x, 'ch', digital), choose(x, 'start', st), edit(x,
       'a'), choose(x, 'end', st), edit(x, 'b'), sel(x.value, [
       [1, 'High'],
       [0, 'Low']
     ], v => x.value = +v), plan ? plan.pulses[i].end - plan.pulses[i].start + ' µs' : '—', remove(p
-      .pulses, x)])) + p.pulses.map(x => '<h3>' + userLabel(x.name) + '</h3>' + trace(p.channels.find(c => c.id ===
+      .pulses, x)])) + p.pulses.map(x => '<h3>' + userLabel(x.name) + '</h3>' + trace(p.channels.find(c => c
+      .id ===
       x.ch), 'TTL', x.start === x.end && +x.a === 0 && +x.b === 0 ? x.start : null, true)).join('')
 }
 
@@ -862,7 +966,8 @@ function channels() {
         go(0)
       }) + btn('Delete', () => {
         if (p.pulses.some(x => x.ch === c.id)) throw Error('Remove attached pulses first');
-        if (confirm(language==='en'?'Delete ' + c.name + ' and its sequence data?':'删除通道“'+c.name+'”及其序列数据？')) p.channels.splice(i, 1)
+        if (confirm(language === 'en' ? 'Delete ' + c.name + ' and its sequence data?' : '删除通道“' + c
+            .name + '”及其序列数据？')) p.channels.splice(i, 1)
       }, 'red')
     ])) : '<p>No channels assigned.</p>') + '</section></div>'
 }
@@ -871,7 +976,7 @@ function overrides() {
   return overrideBar() +
     '<h2>Channel overrides</h2><p>Simulate a constant output across all steps, including TTL pulses. Overrides take priority and are included in exported plans. Use Test overrides for a separate timed output.</p>' +
     line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview in sequence',
-    () =>
+      () =>
       go(0), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
       c => [userLabel(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
         .override ? null : blank(c.type, 'Hold'), c.override ? 'blue' : ''), c.override ? cellEdit(c, c
@@ -947,7 +1052,10 @@ function simulate(kind) {
     count: plans.length,
     iteration: plans[0].index
   };
-  activeTransport = {id: currentJob.id, kind};
+  activeTransport = {
+    id: currentJob.id,
+    kind
+  };
   displayJob = currentJob.id;
   log('Simulation started');
   timer = setInterval(() => {
@@ -1042,13 +1150,18 @@ function render() {
   if (!$('modal').open) callbacks = [];
   si = Math.min(si, p.steps.length - 1);
   ci = Math.min(Math.max(0, ci), p.channels.length - 1);
+  timingReview = null;
   try {
-    plan = p.channels.length && p.steps.length ? compile(p) : null;
+    timingReview = p.channels.length && p.steps.length ? compile(p, p.iteration, true) : null;
+    const blocked = timingReview?.triggers.find(t => t.blocked);
+    if (blocked) throw Error(blocked.error);
+    plan = timingReview;
     if (!plan) resolveVariables(p, p.iteration);
     err = ''
   } catch (e) {
     plan = null;
-    err = e.message
+    err = e.message;
+
   }
   refreshInheritance();
   $('menu').innerHTML = btn('File ▾', () => menu('File', btn('New sequence', () => replace(emptySequence())) +
@@ -1062,9 +1175,9 @@ function render() {
       'Run Manager', () => go(10)) + btn('Channel manager', () => go(7)) + btn(
       'Pulse editor', () => go(6)) + btn('Event log', () => go(8)))) + btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
-    btn('Save', save) + btn(language==='en'?'Language ▾':'语言 ▾',()=>menu('Language / 语言',
-      ['en','zh-CN'].map(code=>btn(code==='en'?'English':'简体中文',()=>setLanguage(code),
-        language===code?'blue':'')).join('')));
+    btn('Save', save) + btn(language === 'en' ? 'Language ▾' : '语言 ▾', () => menu('Language / 语言',
+      ['en', 'zh-CN'].map(code => btn(code === 'en' ? 'English' : '简体中文', () => setLanguage(code),
+        language === code ? 'blue' : '')).join('')));
   $('tabs').innerHTML = pages.map((x, i) => btn(x + ' (F' + (i + 1) + ')', () => go(i), page === i ?
     'active' : '')).join('');
   let content = [sequence, overrides, waves, waves, waves, variables, pulses, channels, eventPage,
@@ -1078,6 +1191,13 @@ function render() {
     plotSizes.observe(label.ownerSVGElement);
   $('matrix')?.scrollTo(scrollEnd ? $('matrix').scrollWidth : sx, sy);
   scrollEnd = false;
+  if (revealStep) {
+    document.querySelector('[data-step="' + si + '"]')?.scrollIntoView({
+      block: 'nearest',
+      inline: 'center'
+    });
+    revealStep = false
+  }
   $('resources')?.scrollTo(0, resourceScroll);
   if (page === 0 && showNewTrack) {
     document.querySelectorAll('.timeline .first')[ci]?.scrollIntoView({
@@ -1092,7 +1212,7 @@ function render() {
     '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + transport();
-  for(const id of ['menu','tabs','main','foot']) localize($(id));
+  for (const id of ['menu', 'tabs', 'main', 'foot']) localize($(id));
   showStatus()
 }
 document.onkeydown = e => {

@@ -39,9 +39,23 @@ Click the ▦ button on a timestep to open the channel’s rack. Choose **Contin
 | Analog | Basic function, Coil transport, Bias pulse |
 | DDS | DDS envelope with independent amplitude, frequency and phase, Frequency chirp, Gaussian drive |
 | RWG | Sine wave, Shaped RF pulse, Evaporation ramp, Multi-tone synth |
-| Digital | Pulse train with delay, width, period in µs and pulse count |
+| Digital | Pre-trigger and Pulse train |
 
 In Multi-tone synth the first row sets the carrier in MHz. Each additional row sets a signed offset in MHz. Each tone has a normalized amplitude and phase in degrees. The preview shows the calculated RF sum and ideal spectral lines. A full Continue inherits the whole bank. Choose Hold to return to one tone. The editor accepts up to 32 distinct tones with summed amplitudes at most one full scale. This is a software bound, not a calibrated equipment limit.
+
+### Camera and shutter pre-triggers
+
+Open a digital slot on the **target** step and choose **Pre-trigger**. For a shutter opening 2 ms early, use a 2000 µs lead and **Through step end**. For a camera edge 1000 µs before the target followed by 500 µs of active output, choose **Fixed width** and enter 500 µs. Width is measured from the early edge. The rest of the anchor step uses its base level. Right-click timing fields to link variables.
+
+The amber band marks the request across earlier steps. Click the µs badge to edit the source. In the rack, green shows the calculated output and a dashed line marks the anchor. F7 lists absolute intervals in µs for the selected iteration. A striped band indicates a skipped or blocked request. Hardware and simulation queues validate every submitted iteration.
+
+A default low cell is available for an early pulse. Explicit low holds, high cells, pulse trains, F7 pulses, other pre-triggers and missing edges can produce conflicts. Older files cannot distinguish explicit low from default low. Reapply Hold → Low to protect a low interval. A channel override takes precedence.
+
+- **Block run** is the default. Resolve the conflict before applying. A later move or parameter change that introduces a conflict disables execution.
+- **Pre-trigger wins** replaces just the requested interval. Later anchor steps take precedence over earlier ones. Inspect the preview for split or merged pulses. A line already at the active level may have no new edge.
+- **Skip entire trigger** preserves existing output whenever a conflict occurs. The trigger still runs on iterations without conflicts.
+
+Requests cannot begin before the sequence or end beyond the anchor step. Add a lead-in step if needed. Configure the opposite idle level before an active-low edge. Hardware limits still apply to every resulting frame, including the 500 µs minimum in the current adapter.
 
 ### RWG waveform entry
 
@@ -90,10 +104,10 @@ Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example
 
 ## Editing
 
-- F1 opens the sequence. Click a digital cell to toggle its base state. Click a trace to edit its cell below the grid. Right-click a timestep heading to insert, duplicate, move or delete. Columns have equal width. The Traces view uses elapsed time.
+- F1 opens the sequence. Click a digital cell to toggle its base state. Click a trace to edit its cell below the grid. Right-click a timestep heading to insert, duplicate, move or delete. Drag the numbered ruler at the top of a column to the green insertion line. All channels move together. Undo reverses a move. Pulse anchors follow step IDs and timing is recalculated.
 - Channels manages hardware addresses, logical names, descriptions and digital colors. The default high state is royal blue. An asterisk marks an override.
 - F2 forces simulated values. F3–F5 edit analog, DDS and RWG waveforms. Choose a curve per parameter and timestep. Frequency is in MHz, phase in degrees and amplitude is normalized. Use Preview in sequence to review overrides alongside other channels.
-- F6 defines constants and scan lists. Enter $tof in a numeric field to use the current value of tof. F7 sets pulse edges relative to timestep start and end. Offsets are signed microseconds. A camera pulse with -100 and 50 starts 100 µs before imaging and ends 50 µs after. Overlaps on one channel are rejected. Overrides take precedence over pulses.
+- F6 defines constants and scan lists. Enter $tof in a numeric field to use the current value of tof. F7 sets pulse edges relative to timestep start and end. Offsets are signed microseconds. A camera pulse with -100 and 50 starts 100 µs before imaging and ends 50 µs after. Overlaps between two ordinary F7 pulses are rejected. Overrides take precedence over pulses.
 - F8 opens Channels, F9 opens Event log, F10 opens Hardware and F11 opens Run Manager.
 - **Run Iteration** plays the selected iteration once. **Repeat** loops that iteration until Stop. Closing the browser leaves a server loop running. Reopen the app to stop it. The server records a loop summary instead of one log entry per pass.
 - **Run List (F12)** simulates every iteration in order. **Run List in Random Order (Shift+F12)** shuffles without replacement on each pass. Both use the repeat count and delay in Run Manager. Hardware order is set separately. Use the buttons when the browser reserves a key. Simulation timing is approximate and never drives hardware.

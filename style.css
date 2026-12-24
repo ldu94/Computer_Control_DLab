@@ -1851,3 +1851,41 @@ aside .line label {
 @media (max-width: 1050px) {
   #foot .transport button span { display: none }
 }
+
+.timeline .ruler[draggable] { cursor: grab; user-select: none }
+.timeline .ruler.dragging { cursor: grabbing; opacity: .45 }
+.timeline tr .dropLeft { box-shadow: inset 4px 0 #59f2cf !important }
+.timeline tr .dropRight { box-shadow: inset -4px 0 #59f2cf !important }
+.timeline .clip .leadBand {
+  position: absolute;
+  bottom: 24px;
+  height: 6px;
+  min-width: 3px;
+  pointer-events: none;
+  background: #f6b549;
+}
+.timeline .clip .leadBand.omitted {
+  background: repeating-linear-gradient(120deg,#e98369 0 3px,#392832 3px 6px)
+}
+.timeline .clip .leadTag {
+  position:absolute;
+  right:3px;
+  top:2px;
+  font-size:11px;
+  padding:1px 4px;
+  border:1px solid #ac803b;
+  color:#ffcd79;
+  background:#30271a;
+}
+.timeline .clip .leadTag.warn { background:#5b2827; color:#ffd1bb }
+.timeline .hasTrigger>span { max-width:45%; overflow:hidden; text-overflow:ellipsis }
+.ttlNotice {
+  padding:8px 10px;
+  background:#382f21;
+  color:#ffd494;
+  border-left:3px solid #e5a442;
+  margin:5px 0;
+  overflow-wrap:anywhere;
+}
+.ttlNotice.blocked { background:#492a30; border-color:#ff8176; color:#ffc6bf }
+#rackMessage.red { color: #ffaea6; overflow-wrap:anywhere }

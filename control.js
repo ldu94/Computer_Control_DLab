@@ -325,7 +325,8 @@ async function connect() {
     render();
     return
   }
-  if (!confirm(language==='zh-CN'?'请确认 FLEX 接口为 '+serialPort+'，RWG 卡位于插槽 1 和 3。驱动程序将在执行时打开。使用前请核对机架的所有输出和限制。':'Confirm FLEX on ' + serialPort +
+  if (!confirm(language === 'zh-CN' ? '请确认 FLEX 接口为 ' + serialPort +
+      '，RWG 卡位于插槽 1 和 3。驱动程序将在执行时打开。使用前请核对机架的所有输出和限制。' : 'Confirm FLEX on ' + serialPort +
       ' and RWG cards in slots 1 and 3. The driver opens at execution. Verify all rack outputs and limits before use.'
     )) return;
   const result = await api('connect', {
@@ -449,11 +450,17 @@ async function startQueue(kind, hardware) {
     const data = buildQueue(kind);
     if (hardware) {
       if (!access) throw Error('Connect in Hardware Manager first');
+      const affected = data.plans.filter(q => q.triggers.some(t => t.issues.length));
+      const notices = affected.length ? '\n⚠ TTL · ' + affected.length + ' / ' + data.plans.length + ' · ' +
+        tr('First affected iteration') + ' ' + affected[0].index + '\n' +
+        affected[0].triggers.filter(t => t.issues.length).map(triggerSummary).join('\n') : '';
       const outputs = data.plans[0].frames[0].out.map(x => x.port + ' ' + JSON.stringify(x.values) + (x
         .tones ? ' · tones ' + JSON.stringify(x.tones) : '')).join(
-        '\n');
-      if (!confirm(language==='zh-CN'?'硬件输出 · '+data.plans.length+' 次实验 · '+serialPort+'\n首帧：\n'+outputs+
-          '\n确认前请检查整个序列。初始化会影响机架。停止仅取消后续实验。是否继续？':'LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' + serialPort + '\nFirst frame:\n' +
+        '\n') + notices;
+      if (!confirm(language === 'zh-CN' ? '硬件输出 · ' + data.plans.length + ' 次实验 · ' + serialPort +
+          '\n首帧：\n' + outputs +
+          '\n确认前请检查整个序列。初始化会影响机架。停止仅取消后续实验。是否继续？' : 'LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' +
+          serialPort + '\nFirst frame:\n' +
           outputs +
           '\nReview the entire sequence before confirming. Initialization affects the rack. Stop cancels future shots only. Proceed?'
         )) return
@@ -463,7 +470,10 @@ async function startQueue(kind, hardware) {
       key: access,
       hardware
     });
-    activeTransport = {id:currentJob.id,kind};
+    activeTransport = {
+      id: currentJob.id,
+      kind
+    };
     displayJob = currentJob.id;
     log('Queued ' + currentJob.id);
     showStatus()
@@ -507,7 +517,7 @@ function updateTransport() {
       id === 'resume' ? !j.busy || !j.pause || j.abort :
       id === 'abort' ? !j.busy || j.abort : !plan || j.busy);
     b.hidden = id === 'pause' && !!j.pause || id === 'resume' && !j.pause;
-    const active = j.loop ? 'loop' : activeTransport.id===j.id ? activeTransport.kind : null;
+    const active = j.loop ? 'loop' : activeTransport.id === j.id ? activeTransport.kind : null;
     b.classList.toggle('playing', !!j.busy && !j.pause && !j.abort && id === active)
   }
 }

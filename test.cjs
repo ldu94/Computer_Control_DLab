@@ -281,3 +281,88 @@ assert.deepEqual(order('loop'), [2]);
 assert.deepEqual(order('ordered'), [0, 1, 2, 3, 4, 0, 1, 2, 3, 4]);
 assert.deepEqual(order('shuffle'), [1, 2, 3, 4, 0, 1, 2, 3, 4, 0]);
 assert.deepEqual(order('list'), order('shuffle'));
+
+// Pre-trigger timing, conflicts, and priorities are recomputed for each shot.
+const early = rfTest();
+early.steps = ['a', 'b', 'c'].map(id => ({
+  id,
+  name: id,
+  enabled: true,
+  ms: 1
+}));
+const pre = {
+  name: 'Open shutter',
+  kind: 'pre',
+  gate: [1500, 1700],
+  level: 1,
+  policy: 'block',
+  untilEnd: false
+};
+const base = {
+  a: {
+    TTL: 0
+  },
+  b: {
+    TTL: 0
+  },
+  c: {
+    TTL: 0,
+    rack: pre
+  }
+};
+early.channels = [{
+  id: 'd',
+  name: 'Shutter',
+  port: 'main:0',
+  type: 'Digital',
+  cells: base
+}];
+const levels = () => compile(early).frames.map(f => f.out[0].values.TTL).join('');
+assert.equal(levels(), '01110');
+assert.equal(compile(early).triggers[0].start, 500);
+base.a.ttlSet = true;
+assert.throws(() => compile(early), /TTL conflict/);
+delete base.a.ttlSet;
+early.pulses = [{
+  ch: 'd',
+  name: 'Protect',
+  start: 'a',
+  end: 'a',
+  a: 600,
+  b: -100,
+  value: 0
+}];
+assert.throws(() => compile(early), /Protect/);
+pre.policy = 'skip';
+assert.equal(compile(early).triggers[0].skipped, true);
+assert.ok(!levels().includes('1'));
+pre.policy = 'force';
+assert.equal(levels(), '0111110');
+early.pulses = [];
+pre.policy = 'block';
+pre.untilEnd = true;
+assert.equal(levels(), '0111');
+pre.gate[0] = 2001;
+assert.throws(() => compile(early), /before this step/);
+pre.gate[0] = 500;
+base.b.TTL = 1;
+assert.throws(() => compile(early), /No leading edge/);
+base.b.TTL = 0;
+base.b.rack = {
+  kind: 'train',
+  name: 'Burst',
+  gate: [100, 50, 200, 4]
+};
+assert.throws(() => compile(early), /Burst/);
+delete base.b.rack;
+early.vars = [{
+  name: 'lead',
+  values: '500,1500,2500'
+}];
+pre.gate[0] = '$lead';
+assert.equal(compile(early, 1).triggers[0].start, 500);
+assert.throws(() => compile(early, 2), /before this step/);
+early.steps[1].enabled = false;
+assert.equal(compile(early).triggers[0].start, 500);
+early.steps.reverse();
+assert.throws(() => compile(early), /before this step/);

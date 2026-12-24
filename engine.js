@@ -206,7 +206,92 @@ function resolveVariables(source, index) {
   }
 }
 
-function compile(p, index = p.iteration) {
+// Resolve requests by anchor order. A later anchor may explicitly take priority.
+// Keep the existing TTL definitions intact so moving/removing a plugin restores them.
+function resolveTriggers(p, steps, pulses, num, check, review) {
+  const triggers = [];
+  for (const c of p.channels) {
+    if (c.type !== 'Digital' || c.override) continue;
+    const layers = pulses.filter(x => x.ch === c.id);
+    const source = (t) => layers.find(x => x.start <= t && t < x.end);
+    const stepAt = t => steps.find(s => s.start <= t && t < s.end);
+    for (const s of steps) {
+      const r = c.cells[s.id].rack;
+      if (r?.kind !== 'pre') continue;
+      const lead = num(r.gate[0]),
+        start = s.start - lead;
+      const width = r.untilEnd ? s.end - start : num(r.gate[1]),
+        end = start + width;
+      const tag = c.name + ' / ' + s.name + ' / ' + r.name;
+      check(Number.isSafeInteger(lead) && lead > 0 && Number.isSafeInteger(width) && width > 0 && [0, 1]
+        .includes(r.level) && ['block', 'force', 'skip'].includes(r.policy), tag +
+        ' · Use positive integer µs and a valid policy');
+      if (start < 0 || end > s.end) {
+        const error = tag + ' · ' + (start < 0 ? 'Add at least ' + (-start) + ' µs before this step' :
+          'Pulse ends ' + (end - s.end) + ' µs after its anchor step');
+        if (!review) throw Error(error);
+        triggers.push({
+          ch: c.id,
+          anchor: s.id,
+          name: r.name,
+          start,
+          end,
+          lead,
+          value: r.level,
+          policy: r.policy,
+          issues: [error],
+          error,
+          blocked: true,
+          skipped: false,
+          invalid: true
+        });
+        continue
+      }
+      const issues = new Set();
+      const touched = steps.filter(t => t.start < end && start < t.end);
+      for (const t of touched) {
+        const cell = c.cells[t.id];
+        if (t !== s && (cell.TTL || cell.ttlSet || cell.rack))
+          issues.add(t.name + ' · ' + (cell.rack?.name || (cell.TTL ? 'High' : 'Low')));
+      }
+      for (const x of layers)
+        if (x.start < end && start < x.end)
+          issues.add(x.name + ' [' + Math.max(start, x.start) + '–' + Math.min(end, x.end) + ' µs]');
+      for (const [t, reason] of [
+          [start - 1, 'No leading edge'],
+          [end, 'No trailing edge']
+        ]) {
+        const step = stepAt(t);
+        if (step && (source(t)?.value ?? c.cells[step.id].TTL) === r.level)
+          issues.add(reason + ' · ' + step.name);
+      }
+      if (!start) issues.add('Initial level unknown at sequence start');
+      const conflict = issues.size > 0;
+      const event = {
+        ch: c.id,
+        anchor: s.id,
+        name: r.name,
+        start,
+        end,
+        lead,
+        value: r.level,
+        policy: r.policy,
+        issues: [...issues],
+        blocked: conflict && r.policy === 'block',
+        skipped: conflict && r.policy === 'skip'
+      };
+      triggers.push(event);
+      if (event.blocked) {
+        event.error = tag + ' · TTL conflict ' + start + '–' + end + ' µs: ' + event.issues.join(', ');
+        if (!review) throw Error(event.error)
+      }
+      if (!event.blocked && !event.skipped) layers.unshift(event);
+    }
+  }
+  return triggers
+}
+
+function compile(p, index = p.iteration, review = false) {
   const check = (ok, msg) => {
     if (!ok) throw Error(msg)
   };
@@ -290,7 +375,9 @@ function compile(p, index = p.iteration) {
         });
       }
     }
-  const cuts = [...new Set([0, ...steps.map(s => s.end), ...pulses.flatMap(x => [x.start, x.end])])].sort((a,
+  const triggers = resolveTriggers(p, steps, pulses, num, check, review);
+  const outputs = triggers.filter(x => !x.blocked && !x.skipped).reverse().concat(pulses);
+  const cuts = [...new Set([0, ...steps.map(s => s.end), ...outputs.flatMap(x => [x.start, x.end])])].sort((a,
     b) => a - b);
   // Store endpoints per channel and parameter, scoped to this iteration.
   // A TTL boundary can split a waveform without ending the timestep.
@@ -305,7 +392,7 @@ function compile(p, index = p.iteration) {
       for (const k of fields(c.type)) {
         const v = cell[k];
         if (k === 'TTL') {
-          values[k] = c.override ? v : pulses.find(x => x.ch === c.id && x.start <= start && start < x
+          values[k] = c.override ? v : outputs.find(x => x.ch === c.id && x.start <= start && start < x
             .end)?.value ?? v;
           check([0, 1].includes(values[k]), 'Invalid TTL');
           continue
@@ -372,6 +459,7 @@ function compile(p, index = p.iteration) {
     total,
     steps,
     pulses,
+    triggers,
     frames
   }
 }
