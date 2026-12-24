@@ -264,3 +264,20 @@ cycle.forEach((x, i) => assert.ok(Math.abs(x - harmonics.reduce((sum, [f, a, d])
   sum + a * Math.sin(2 * Math.PI * (f / 100 * i / 32 + d / 360)), 0)) < 1e-10));
 assert.throws(() => cycleTones('1 1 0 1', 100), /DC/);
 assert.throws(() => cycleTones('1 -1 1 -1', 100), /Nyquist/);
+
+// Explicit playback modes are independent of saved hardware order.
+const playback = require('node:vm').runInNewContext(
+  ['engine.js', 'control.js'].map(f => require('fs').readFileSync(__dirname + '/' + f, 'utf8')).join('\n') +
+  '\nconst p=benchScan(); p.iteration=2; p.repeats=2; p.randomize=true; Math.random=()=>0; buildQueue', {
+    document: {
+      querySelector: () => null
+    },
+    clone: structuredClone
+  });
+const order = kind => Array.from(playback(kind).plans, q => q.index);
+assert.deepEqual(order('once'), [2]);
+assert.equal(playback('loop').loop, true);
+assert.deepEqual(order('loop'), [2]);
+assert.deepEqual(order('ordered'), [0, 1, 2, 3, 4, 0, 1, 2, 3, 4]);
+assert.deepEqual(order('shuffle'), [1, 2, 3, 4, 0, 1, 2, 3, 4, 0]);
+assert.deepEqual(order('list'), order('shuffle'));

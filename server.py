@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import glob
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import repeat
 import json
 import mimetypes
 from pathlib import Path
@@ -98,7 +99,7 @@ def record(folder, **entry):
         print(json.dumps(dict(time=now(), **entry)), file=stream)
 
 
-def worker(folder, plans, hardware, serial, gap):
+def worker(folder, plans, hardware, serial, gap, loop):
     global session
     def gate(seconds=0, frames=None):
         remaining = seconds
@@ -121,7 +122,7 @@ def worker(folder, plans, hardware, serial, gap):
 
     result = "Completed"
     try:
-        for n, plan in enumerate(plans):
+        for n, plan in enumerate(repeat(plans[0]) if loop else plans):
             if not gate(gap if n else 0):
                 result = "Aborted"
                 break
@@ -138,7 +139,8 @@ def worker(folder, plans, hardware, serial, gap):
                 time.sleep(.025)
             if result == "Aborted":
                 break
-            record(folder, event="Started", **entry)
+            if not loop or not n:
+                record(folder, event="Started", **entry)
             if hardware:
                 # Each process releases vendor handles and global definitions on exit.
                 with (folder / "driver.log").open("ab") as stream:
@@ -148,7 +150,8 @@ def worker(folder, plans, hardware, serial, gap):
             elif not gate(plan["total"]/1e6, plan["frames"]):
                 result = "Aborted"
                 break
-            record(folder, event="Returned" if hardware else "Simulated", **entry)
+            if not loop:
+                record(folder, event="Returned" if hardware else "Simulated", **entry)
             with lock:
                 job.update(done=n+1, step=None, fraction=0)
     except Exception as e:
@@ -160,13 +163,15 @@ def worker(folder, plans, hardware, serial, gap):
             job.update(state=result, busy=False)
             if hardware:
                 session = None
-            record(folder, event=result)
+            record(folder, event=result, shot=job["done"])
 
 
 def submit(data):
     global job
     plans = data["plans"]
     hardware = data.get("hardware") is True
+    loop = data.get("loop") is True
+    require(not loop or (not hardware and len(plans) == 1), "Only one simulated iteration can loop")
     gap = float(data.get("gap", 0))/1000
     require(0 <= gap <= 3600 and 0 < len(plans) <= 10000, "Invalid queue or delay")
     serial = None
@@ -188,12 +193,12 @@ def submit(data):
         for n, q in enumerate(plans):
             (folder / f"{n}.json").write_text(json.dumps(q))
     snapshot = dict(sequence=data["sequence"], hardware=hardware, serial=serial,
-                    gap_ms=gap*1000, order=[q["index"] for q in plans], started=now())
+                    gap_ms=gap*1000, loop=loop, order=[q["index"] for q in plans], started=now())
     (folder / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf8")
     job = dict(state="Running", hardware=hardware, busy=True, pause=False, abort=False,
-               done=0, count=len(plans), id=folder.name)
+               done=0, loop=loop, count=len(plans), id=folder.name)
     record(folder, event="Queued", **snapshot | {"sequence": data["sequence"]["name"]})
-    threading.Thread(target=worker, args=(folder, plans, hardware, serial, gap)).start()
+    threading.Thread(target=worker, args=(folder, plans, hardware, serial, gap, loop)).start()
     return job.copy()
 
 

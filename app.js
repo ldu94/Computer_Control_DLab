@@ -3,8 +3,7 @@ const $ = id => document.getElementById(id),
   esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
   uid = () => crypto.randomUUID(),
   clone = structuredClone;
-// Keep page IDs and shortcuts stable. F6 is unassigned.
-const pages = ['Sequence', 'Override', 'Analog', 'DDS', 'RWG', null, 'Variables', 'Pulses', 'Channels',
+const pages = ['Sequence', 'Override', 'Analog', 'DDS', 'RWG', 'Variables', 'Pulses', 'Channels',
   'Event log', 'Hardware', 'Run Manager'
 ];
 
@@ -96,7 +95,6 @@ function stop() {
 }
 
 function act(f, v) {
-  stop();
   let before = JSON.stringify(p);
   try {
     f(v);
@@ -209,12 +207,13 @@ $('load').onchange = async e => {
 function menu(title, html) {
   $('modal').innerHTML = '<h2>' + title + '</h2>' + html +
     '<form method="dialog"><button>Close</button></form>';
-  $('modal').showModal()
+  $('modal').showModal();
+  updateTransport()
 }
 
 function go(i) {
-  if (i === 9 && serverToken) historyPage();
-  if ((i === 8 || i === 10) && serverToken && !inventory && !busyScan) scan();
+  if (i === 8 && serverToken) historyPage();
+  if ((i === 7 || i === 9) && serverToken && !inventory && !busyScan) scan();
   page = i;
   if ([2, 3, 4].includes(i) && p.channels[ci]?.type !== pages[i]) ci = p.channels.findIndex(c => c.type ===
     pages[i]);
@@ -477,7 +476,7 @@ function pickVariable(e, o, k, label) {
   popMenu(e, label, btn('Manual' + (linked ? ' · unlink' : '') + '<span>' + esc(manual) + '</span>', () =>
       setParameter(o, k, manual)) + (k === 0 && inherited.has(o) ? btn('Continue previous', () =>
       changeShape(o, 'Continue')) : '') +
-    '<div class="choices">' + options + '</div>' + create + btn('Variables and lists (F7)', () => go(6)))
+    '<div class="choices">' + options + '</div>' + create + btn('Variables and lists (F6)', () => go(5)))
 }
 
 function cellEdit(c, x, constant = false) {
@@ -506,10 +505,11 @@ function inspector() {
       line(btn('Copy across', () => {
         if (confirm('Replace all steps on this channel?'))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
-      }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn(rackable(c) ? 'Waveform ↗' : 'Channels ↗', () => {
-        go(types.indexOf(c.type) <= 3 ? types.indexOf(c.type) + 1 : 8);
-        key = lane
-      })) : '') +
+      }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn(rackable(c) ? 'Waveform ↗' :
+        'Channels ↗', () => {
+          go(types.indexOf(c.type) <= 3 ? types.indexOf(c.type) + 1 : 7);
+          key = lane
+        })) : '') +
     '<p class="muted">Click a digital cell to toggle. Right-click a timestep for more actions.</p></aside>'
 }
 
@@ -699,7 +699,7 @@ function sequence() {
   };
   const toolbar = '<div class="arrbar">' + input(p.name, v => p.name = v, 'Sequence name') + '<small>' + m +
     ' channels &nbsp; / &nbsp; ' + n + ' steps</small>' +
-    btn('+ Channel', () => go(8), 'blue') + btn('+ Timestep', insert) + '<b class="space"></b>' +
+    btn('+ Channel', () => go(7), 'blue') + btn('+ Timestep', insert) + '<b class="space"></b>' +
     btn('Expand', () => p.channels.forEach(c => c.folded = false), '', !m) + btn('Collapse', () => p.channels
       .forEach(c => c.folded = true), '', !m) +
     sel(height, [
@@ -724,7 +724,7 @@ function sequence() {
     (!m && !n ? 'Empty sequence' : !m ? 'Add a channel' : 'Add a timestep') + '</h2><p>' + (!m ?
       'Choose a resource in Channel Manager and give it a name.' :
       'Set the duration and outputs for your first step.') + '</p>' + (!m ? btn('Channel Manager', () => go(
-      8), 'blue') : btn('+ Timestep', insert, 'blue')) + '</div>';
+      7), 'blue') : btn('+ Timestep', insert, 'blue')) + '</div>';
   return html + '</div>' + (n ? inspector() :
     '<aside>Right-click a numeric field to link a variable. The timeline uses equal-width steps.</aside>')
 }
@@ -755,7 +755,7 @@ function pulse(c) {
     b: 0,
     value: 1
   });
-  go(7)
+  go(6)
 }
 const remove = (arr, x) => btn('Delete', () => arr.splice(arr.indexOf(x), 1), 'red');
 
@@ -832,7 +832,7 @@ function channels() {
     .source === sourceFilter));
   const info = inventory;
   return '<div class="managerTop"><h2>Channel Manager</h2>' + btn('Scan hardware', scan, 'blue', !
-      serverToken || busyScan || !!access) + btn('Hardware details', () => go(10)) + btn('Manual address',
+      serverToken || busyScan || !!access) + btn('Hardware details', () => go(9)) + btn('Manual address',
       () => assignChannel(null)) + btn('Back to sequence', () => go(0)) + '</div>' +
     '<p>' + (!serverToken ? 'Offline · start the local server to scan.' : esc(serviceMessage)) + ' &nbsp; ' +
     (info ? info.ports.length + ' serial interfaces · ' + info.usb.length + ' USB devices · ' + info.cards
@@ -869,7 +869,8 @@ function channels() {
 function overrides() {
   return overrideBar() +
     '<h2>Channel overrides</h2><p>Simulate a constant output across all steps, including TTL pulses. Overrides take priority and are included in exported plans. Use Test overrides for a separate timed output.</p>' +
-    line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview in sequence', () =>
+    line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview in sequence',
+    () =>
       go(0), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
       c => [esc(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
         .override ? null : blank(c.type, 'Hold'), c.override ? 'blue' : ''), c.override ? cellEdit(c, c
@@ -894,7 +895,7 @@ function waves() {
   if (!c) return btn('Add ' + t + ' in Channel Manager', () => {
     filter = t;
     sourceFilter = 'All sources';
-    go(8)
+    go(7)
   });
   if (!p.steps.length) return btn('Add first timestep', () => {
     addStep();
@@ -925,35 +926,85 @@ function waves() {
     }))
 }
 
-function simulate(list) {
-  if (!plan) throw Error(err || 'Add a channel and a timestep first.');
-  if (serverToken) return startQueue(list ? "list" : "current", false);
-  if (!plan) throw Error(err || 'Add a channel and a timestep first.');
-  let jobs = list ? Array.from({
-      length: plan.count
-    }, (_, i) => compile(p, i)) : [plan],
-    i = 0,
-    start = performance.now();
+function simulate(kind) {
+  if (currentJob.busy || submitting || !plan) return;
+  if (serverToken) return startQueue(kind, false);
+  const {
+    plans,
+    gap,
+    loop
+  } = buildQueue(kind);
+  let i = 0,
+    elapsed = 0,
+    last = performance.now();
+  currentJob = {
+    id: uid(),
+    busy: true,
+    state: 'Running',
+    loop,
+    done: 0,
+    count: plans.length,
+    iteration: plans[0].index
+  };
+  displayJob = currentJob.id;
   log('Simulation started');
   timer = setInterval(() => {
-    let q = jobs[i],
-      us = (performance.now() - start) * 1000;
-    $('progress').value = (i + Math.min(us / q.total, 1)) / jobs.length;
-    $('state').textContent = 'Iteration ' + q.index + ' · ' + (q.steps.find(s => s.end > us)?.name ||
-      'complete');
-    document.querySelectorAll('[data-step]').forEach(el => el.classList.toggle('now', p.steps[+el.dataset
-      .step].id === q.steps.find(s => s.end > us)?.id));
-    if (us >= q.total) {
-      log('Simulated iteration ' + q.index + ' · ' + q.total + ' µs');
-      start = performance.now();
-      if (++i === jobs.length) {
+    const j = currentJob,
+      now = performance.now(),
+      q = plans[i];
+    if (!j.pause) elapsed += now - last;
+    last = now;
+    if (j.pause || elapsed < 0) return;
+    j.iteration = q.index;
+    j.step = q.steps.find(s => s.end > elapsed * 1000)?.id;
+    j.fraction = Math.min(1, elapsed * 1000 / q.total);
+    if (j.fraction === 1) {
+      if (!loop || !j.done) log('Simulated iteration ' + q.index);
+      j.done++;
+      j.fraction = 0;
+      elapsed = -gap;
+      if (!loop && ++i === plans.length) {
         stop();
-        render();
-        $('state').textContent = 'Simulation complete';
-        $('progress').value = 1
+        j.busy = false;
+        j.state = 'Completed';
       }
     }
+    showStatus()
   }, 16)
+}
+
+const transportIcons = {
+  once: 'M6 3L21 12 6 21Z',
+  loop: 'M17 2L21 6 17 10M21 6H7Q3 6 3 11M7 22L3 18 7 14M3 18H17Q21 18 21 13',
+  ordered: 'M2 5H14M2 12H10M2 19H14M15 8L21 12 15 16Z',
+  shuffle: 'M2 6H5C11 6 13 18 18 18H22M19 15L22 18 19 21M2 18H5Q8 18 10 14M14 9Q16 6 18 6H22M19 3L22 6 19 9',
+  pause: 'M6 4H10V20H6ZM14 4H18V20H14Z',
+  resume: 'M4 4V20M9 4L21 12 9 20Z',
+  abort: 'M5 5H19V19H5Z'
+};
+
+function transport() {
+  const controls = [
+    ['once', 'Run Iteration', 'Play the selected iteration once'],
+    ['loop', 'Repeat', 'Repeat the selected iteration until stopped'],
+    ['ordered', 'Run List', 'Run List in order (F12)'],
+    ['shuffle', 'Run List in Random Order', 'Run List in Random Order (Shift+F12)'],
+    ['pause', 'Pause'],
+    ['resume', 'Resume'],
+    ['abort', 'Stop']
+  ];
+  return '<div class="transport" role="group" aria-label="Simulation playback">' + controls.map(([id, label,
+    title
+  ], i) => {
+    const action = i < 4 ? () => simulate(id) : () => command(id);
+    return '<button data-transport="' + id + '" data-click="' + hook(action) + '" aria-label="' + label +
+      '" title="' + (title || label) +
+      '"><svg aria-hidden="true" viewBox="0 0 24 24" fill="' + (['once', 'pause', 'abort'].includes(id) ?
+        'currentColor' : 'none') +
+      '" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2"><path d="' +
+      transportIcons[id] +
+      '"/></svg><span>' + label + '</span></button>'
+  }).join('') + '</div>'
 }
 
 // Keep WinForms tick fonts at 10 pt even when a plot expands to fill its panel.
@@ -1004,16 +1055,15 @@ function render() {
         rfTest())) + btn('Load example', () => replace(example())) +
       btn('Open JSON…', () => $('load').click()) + btn('Save sequence JSON', save) + btn(
         'Export Weiyi plan', () => download(plan, 'plan.json'), '', !plan))) + btn('Run ▾', () => menu(
-      'Simulate', btn('Run current iteration', () => simulate(false)) + btn('Run list', () => simulate(
-        true)))) + btn('Tools ▾', () => menu('Tools', btn('Hardware Manager (F11)', () => go(10)) + btn(
-      'Run Manager', () => go(11)) + btn('Channel manager', () => go(8)) + btn(
-      'Pulse editor', () => go(7)) + btn('Event log', () => go(9)))) + btn('Undo', () => undo(historyList,
+      'Simulate', transport())) + btn('Tools ▾', () => menu('Tools', btn('Hardware Manager (F10)', () => go(
+      9)) + btn(
+      'Run Manager', () => go(10)) + btn('Channel manager', () => go(7)) + btn(
+      'Pulse editor', () => go(6)) + btn('Event log', () => go(8)))) + btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
     btn('Save', save);
-  $('tabs').innerHTML = pages.map((x, i) => x && btn(x + (i < 8 ? ' (F' + (i + 1) + ')' : i === 10 ? ' (F11)' :
-      ''), () => go(i),
-    page === i ? 'active' : '')).join('');
-  let content = [sequence, overrides, waves, waves, waves, null, variables, pulses, channels, eventPage,
+  $('tabs').innerHTML = pages.map((x, i) => btn(x + ' (F' + (i + 1) + ')', () => go(i), page === i ?
+    'active' : '')).join('');
+  let content = [sequence, overrides, waves, waves, waves, variables, pulses, channels, eventPage,
     hardwarePage, runPage
   ][page]();
   $('main').className = page === 0 ? 'workspace' : '';
@@ -1037,25 +1087,17 @@ function render() {
       (err ? 'Check inputs' : 'Empty sequence')) +
     '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
-      .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + btn('Run Current Iteration', () =>
-      simulate(false), 'blue', !plan) + btn('Run list  F12', () => simulate(true), '', !plan) + btn('Pause',
-      () => command('pause')) + btn('Resume', () => command('resume')) + btn('Stop', haltQueue, 'red');
+      .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + transport();
   showStatus()
 }
 document.onkeydown = e => {
   if ($('modal').open || $('rack').open) return;
   let k = e.key;
-  if (/^F([1-57-9]|11|12)$/.test(k)) {
+  if (/^F([1-9]|1[0-2])$/.test(k)) {
     e.preventDefault();
-    act(() => {
-      if (k === 'F11') return go(10);
-      if ((k === 'F9' || k === 'F12') && !plan) return;
-      if (k === 'F9') {
-        p.iteration = 0;
-        plan = compile(p)
-      }
-      return +k.slice(1) <= 8 ? go(+k.slice(1) - 1) : simulate(k === 'F12')
-    })
+    if (e.repeat) return;
+    if (e.target.matches('input,textarea,select')) e.target.blur();
+    act(() => k === 'F12' ? simulate(e.shiftKey ? 'shuffle' : 'ordered') : go(Number(k.slice(1)) - 1))
   } else if ((e.metaKey || e.ctrlKey) && k === 's') {
     e.preventDefault();
     save()

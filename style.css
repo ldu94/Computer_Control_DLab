@@ -1751,3 +1751,57 @@ aside .line label {
   background: var(--hi);
   color: #172328
 }
+
+/* Playback controls */
+.transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.transport button:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  min-width: 32px;
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+.transport svg {
+  width: 16px;
+  height: 16px;
+}
+.transport [data-transport="once"]:enabled,
+.transport button.playing {
+  background: #28605a;
+  border-color: #498779;
+  color: #dcfff3;
+}
+.transport [data-transport="once"]:enabled:hover { background: #35776f }
+.transport [data-transport="abort"]:enabled { color: #ffa697 }
+.transport button:disabled:not(.playing) { opacity: .62 }
+.transport [data-transport="ordered"],
+.transport [data-transport="pause"],
+.transport [data-transport="resume"] { margin-left: 5px }
+#foot {
+  white-space: nowrap;
+  overflow-x: auto;
+}
+#foot .status {
+  min-width: 105px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#foot progress { width: clamp(42px, 6vw, 110px) }
+#modal .transport { flex-wrap: wrap }
+@media (max-width: 1280px) {
+  #foot .transport [data-transport="pause"] span,
+  #foot .transport [data-transport="resume"] span,
+  #foot .transport [data-transport="abort"] span { display: none }
+  #tabs button, #tabs .active { padding-inline: 6px }
+}
+@media (max-width: 1050px) {
+  #foot .transport button span { display: none }
+}

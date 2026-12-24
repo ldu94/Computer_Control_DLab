@@ -1,6 +1,7 @@
 'use strict';
 const serverToken = document.querySelector('meta[name=api]')?.content;
-let displayJob = null;
+let displayJob = null,
+  submitting = false;
 let inventory = null,
   serialPort = '',
   access = '',
@@ -211,7 +212,7 @@ function variables() {
         if (!locked) resolveVariables(p, p.iteration);
         p.locked = !locked
       }),
-      btn('Reset iteration', () => p.iteration = 0), btn('Run Manager', () => go(11)), plan ? plan.count +
+      btn('Reset iteration', () => p.iteration = 0), btn('Run Manager', () => go(10)), plan ? plan.count +
       ' iterations' : 'Check list settings') +
     '<fieldset class="varpage" ' + (locked ? 'disabled' : '') + '><legend>Variables</legend>' + btn(
       'Add Variable', () => addVariable()) +
@@ -275,7 +276,7 @@ async function scan() {
     serviceMessage = e.message
   } finally {
     busyScan = false;
-    if (page === 10 || page === 8) render()
+    if (page === 9 || page === 7) render()
   }
 }
 
@@ -346,7 +347,7 @@ function hardwarePage() {
   return html + '<fieldset><legend>Controller</legend>' + line('FLEX', access ? esc(serialPort) : sel(
       serialPort, info.ports.map(x => x.device), v => serialPort = v), btn(access ? 'Disconnect' :
       'Connect for next run', () => connect().catch(report), '', !info.live || !serialPort), btn(
-      'Run Manager', () => go(11))) +
+      'Run Manager', () => go(10))) +
     '<p>Main USB selection uses wys.intf_usb. ' + (info.live ? 'Hardware requests enabled.' :
       'Simulation only. Restart with python server.py --live to allow hardware requests.') + '</p>' +
     '<p>' + Object.entries(info.drivers).map(([k, v]) => esc(k) + ' ' + (v ? 'found' : 'missing')).join(
@@ -362,14 +363,14 @@ function hardwarePage() {
         MHz: 100,
         max_amp: 0.05
       }
-    }, 'limits.example.json')), btn('Channel Manager', () => go(8))) +
+    }, 'limits.example.json')), btn('Channel Manager', () => go(7))) +
     '<p>Configured and adapter addresses are possibilities, not detected devices. Limits come from limits.json on the controller computer. Adding channels only edits the sequence.</p>' +
     table(['Type', 'Address', 'Source', 'Limits', 'Sequence'], items.map(x => [x.type, esc(x.port), x.source,
       esc(JSON.stringify(info.limits[x.port] ?? 'Blocked')), p.channels.some(c => c.port === x.port) ?
       'Assigned' : btn('Assign in Channels', () => {
         filter = x.type;
         sourceFilter = x.source;
-        go(8)
+        go(7)
       })
     ]))
 }
@@ -410,13 +411,19 @@ function testPlan() {
 function buildQueue(kind) {
   const q = kind === 'override' ? testPlan() : clone(p);
   if (!q.channels.length || !q.steps.length) throw Error('Add a channel and timestep first.');
+  const loop = kind === 'loop';
+  const list = ['list', 'ordered', 'shuffle'].includes(kind);
+  if (['loop', 'once', 'override'].includes(kind)) q.repeats = 1;
+  if (['ordered', 'shuffle'].includes(kind)) q.randomize = kind === 'shuffle';
+  const gap = Number(q.delay ?? 0);
+  if (!(gap >= 0 && gap <= 3600000)) throw Error('Invalid delay between shots');
   let base = compile(q),
     repeat = kind === 'override' ? 1 : Number(q.repeats ?? 1),
     plans = [];
-  if (!Number.isInteger(repeat) || repeat < 1 || repeat * (kind === 'list' ? base.count : 1) > 10000)
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat * (list ? base.count : 1) > 10000)
     throw Error('Choose 1–10000 total shots');
   for (let n = 0; n < repeat; n++) {
-    let indices = kind === 'list' ? Array.from({
+    let indices = list ? Array.from({
       length: base.count
     }, (_, i) => i) : [base.index];
     if (q.randomize)
@@ -429,10 +436,14 @@ function buildQueue(kind) {
   return {
     plans,
     sequence: q,
-    gap: Number(q.delay ?? 0)
+    gap,
+    loop
   }
 }
 async function startQueue(kind, hardware) {
+  if (submitting || currentJob.busy) return;
+  submitting = true;
+  updateTransport();
   try {
     const data = buildQueue(kind);
     if (hardware) {
@@ -455,10 +466,28 @@ async function startQueue(kind, hardware) {
     showStatus()
   } catch (e) {
     report(e)
+  } finally {
+    submitting = false;
+    updateTransport()
   }
 }
 async function command(action) {
-  if (!serverToken) return;
+  if (!currentJob.busy) return;
+  if (!serverToken) {
+    currentJob.pause = action === 'pause';
+    currentJob.state = {
+      pause: 'Paused',
+      resume: 'Running',
+      abort: 'Aborted'
+    } [action];
+    if (action === 'abort') {
+      stop();
+      currentJob.busy = false;
+      currentJob.step = null
+    }
+    showStatus();
+    return
+  }
   try {
     currentJob = await api(action);
     showStatus()
@@ -467,24 +496,31 @@ async function command(action) {
   }
 }
 
-function haltQueue() {
-  if (serverToken) command('abort');
-  else log('Simulation stopped')
+function updateTransport() {
+  const j = currentJob;
+  for (const b of document.querySelectorAll('[data-transport]')) {
+    const id = b.dataset.transport;
+    b.disabled = submitting || (id === 'pause' ? !j.busy || j.pause || j.abort :
+      id === 'resume' ? !j.busy || !j.pause || j.abort :
+      id === 'abort' ? !j.busy || j.abort : !plan || j.busy);
+    b.hidden = id === 'pause' && !!j.pause || id === 'resume' && !j.pause;
+    b.classList.toggle('playing', !!j.busy && j.loop && id === 'loop')
+  }
 }
 
 function runPage() {
   return '<h2>Run Manager</h2>' + (serverToken ? '' : '<p>' + esc(offlineHint) + '</p>') +
     '<fieldset><legend>Queue options</legend>' + line(lab('Repeats', input(p.repeats ?? 1, v => p.repeats =
-      v)), lab('Delay between shots (ms)', input(p.delay ?? 0, v => p.delay = v)), lab('Order', sel(p
-      .randomize ? 'shuffle' : 'ordered', [
-        ['ordered', 'In order'],
-        ['shuffle', 'Random per repeat']
-      ], v => p.randomize = v === 'shuffle')), btn('Edit lists', () => go(6))) +
-    line(btn('Simulate current', () => simulate(false), '', !plan), btn('Simulate list', () => simulate(true),
-      '', !plan), btn('Pause', () => command('pause')), btn('Resume', () => command('resume')), btn(
-      'Abort queue', haltQueue, 'red'), btn('Run history', () => go(9))) +
-    '<p id="queueStatus"></p></fieldset><fieldset><legend>Physical output</legend><p>F9 and F12 always simulate. Live runs validate every iteration, open the driver per shot and request idle afterward. Pause and abort apply between shots. Browser closure does not stop the server.</p>' +
-    line(btn('Hardware Manager', () => go(10)), btn('Check list offline', async () => {
+      v)), lab('Delay between shots (ms)', input(p.delay ?? 0, v => p.delay = v)), lab(
+      'Hardware list order', sel(p
+        .randomize ? 'shuffle' : 'ordered', [
+          ['ordered', 'In order'],
+          ['shuffle', 'Random per repeat']
+        ], v => p.randomize = v === 'shuffle')), btn('Edit lists', () => go(5))) +
+    '<p>Simulation · Repeat loops one iteration until Stop. List buttons use the repeat count and delay above.</p>' +
+    line(transport(), btn('Run history', () => go(8))) +
+    '<p id="queueStatus"></p></fieldset><fieldset><legend>Physical output</legend><p>F12 simulates an ordered list. Shift+F12 shuffles each pass. Live runs validate every iteration, open the driver per shot and request idle afterward. Pause and abort apply between shots. Browser closure does not stop the server.</p>' +
+    line(btn('Hardware Manager', () => go(9)), btn('Check list offline', async () => {
       try {
         const result = await api('check', buildQueue('list'));
         log(result);
@@ -503,7 +539,7 @@ async function historyPage(id) {
     detail = id ? await api('details', {
       id
     }) : null;
-    if (page === 9) render()
+    if (page === 8) render()
   } catch (e) {
     report(e)
   }
@@ -523,14 +559,16 @@ function eventPage() {
 }
 
 function showStatus() {
+  updateTransport();
   const j = currentJob;
   $('mode').textContent = !serverToken ? 'Local simulation' : j.busy && j.hardware ? 'LIVE · ' + j.state :
     access ? 'Hardware ready · ' + serialPort : 'Simulation · local server';
   if (!j.id || (!j.busy && displayJob !== j.id)) return;
-  const text = (j.hardware ? 'Hardware' : 'Simulation') + ' · ' + j.state + ' · ' + j.done + '/' + j.count +
+  const text = (j.hardware ? 'Hardware' : 'Simulation') + ' · ' + j.state + ' · ' + j.done + '/' + (j.loop ?
+      '∞' : j.count) +
     ' · iteration ' + (j.iteration ?? '—');
   $('state').textContent = text;
-  $('progress').value = (j.done + (j.fraction || 0)) / j.count;
+  $('progress').value = j.loop ? (j.fraction || 0) : (j.done + (j.fraction || 0)) / j.count;
   document.querySelectorAll('[data-step]').forEach(el => el.classList.toggle('now', !!j.busy && p.steps[+el
     .dataset.step]?.id === j.step));
   if ($('queueStatus')) $('queueStatus').textContent = text + ' · ' + JSON.stringify(j.values || {});
@@ -540,16 +578,18 @@ function initService() {
   if (!serverToken) return;
   async function poll() {
     try {
+      const previous = currentJob;
       const j = await api('status', {
         key: access
       });
+      if (previous !== currentJob || submitting) return setTimeout(poll, 150);
       if (!j.connected && access && !j.busy) {
         access = '';
-        if (page === 10 || page === 11 || page === 1) render()
+        if (page === 9 || page === 10 || page === 1) render()
       }
       if (currentJob.busy && !j.busy) {
         log(j.state + ' · ' + j.id);
-        if (page === 9) historyPage(j.id)
+        if (page === 8) historyPage(j.id)
       }
       if (j.busy) displayJob = j.id;
       currentJob = j;

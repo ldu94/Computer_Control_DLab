@@ -48,6 +48,26 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(log["events"][-1]["event"], "Completed")
         self.assertEqual(log["snapshot"]["order"], [0,0])
 
+    def test_repeat(self):
+        data = dict(self.data, loop=True, plans=[shot()])
+        with self.assertRaisesRegex(ValueError, "simulated"):
+            server.api("run", dict(data, hardware=True))
+        with self.assertRaisesRegex(ValueError, "simulated"):
+            server.api("run", dict(self.data, loop=True))
+        server.api("run", data)
+        try:
+            for _ in range(100):
+                if server.api("status", {})["done"] >= 2:
+                    break
+                time.sleep(.01)
+            self.assertGreaterEqual(server.api("pause", {})["done"], 2)
+            server.api("resume", {})
+        finally:
+            server.api("abort", {})
+        result = self.wait()
+        self.assertEqual(result["state"], "Aborted")
+        self.assertTrue(server.api("details", result)["snapshot"]["loop"])
+
     def test_abort(self):
         server.api("run",self.data)
         server.api("abort",{})
