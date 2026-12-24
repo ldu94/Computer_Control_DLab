@@ -272,6 +272,11 @@ function trace(c, k, id = null, large = false) {
   for (let f of all) {
     let v = f.out[j].values[k],
       a = Array.isArray(v) ? v : [v];
+    if (a[2] === 'Piecewise linear')
+      for (const [, level] of a[3]) {
+        lo = Math.min(lo, level);
+        hi = Math.max(hi, level)
+      }
     lo = Math.min(lo, a[0], a[1] ?? a[0]);
     hi = Math.max(hi, a[0], a[1] ?? a[0])
   }
@@ -295,6 +300,12 @@ function trace(c, k, id = null, large = false) {
     let v = f.out[j].values[k],
       n = typeof v === 'number' || ['Linear', 'Hold'].includes(v[2]) ? 1 : v[2] === 'Gaussian pulse' ? 256 :
       80;
+    if (v[2] === 'Piecewise linear') {
+      const points = [(f.start - f.origin) / f.span, ...v[3].map(pt => pt[0]).filter(t => t * f.span > f
+        .start - f.origin && t * f.span < f.end - f.origin), (f.end - f.origin) / f.span];
+      for (const t of points) path += (path ? 'L' : 'M') + X(f.origin + t * f.span) + ',' + Y(sample(v, t));
+      continue
+    }
     for (let r = 0; r <= n; r++) {
       let t = f.start + (f.end - f.start) * r / n;
       path += (path ? 'L' : 'M') + X(t) + ',' + Y(sample(v, (t - f.origin) / f.span))
@@ -423,6 +434,7 @@ function popMenu(e, title, html) {
 }
 
 function tracePicker(e, c, s) {
+  if (c.cells[s.id].rack && !c.override) return openRack(c, s);
   const cell = c.override || c.cells[s.id],
     title = c.name + ' · ' + (c.override ? 'Override' : s.name);
   const entries = fields(c.type).flatMap(k => {
@@ -488,7 +500,8 @@ function inspector() {
       () => move(1)), btn('•••', () => stepMenu(si)), lab('Notes', edit(p, 'notes'))) + '<hr>' + (c ? '<h2>' +
       esc(c.name) + '</h2><p>' + esc(
         c
-        .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + cellEdit(c, c.cells[s.id]) +
+        .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + (rackable(c) ? slotButton(c,
+        s) : '') + (c.cells[s.id].rack ? '' : cellEdit(c, c.cells[s.id])) +
       line(btn('Copy across', () => {
         if (confirm('Replace all steps on this channel?'))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
@@ -581,9 +594,20 @@ function track(c, j) {
         contents = trace(c, k, s.id) + '<small>' + laneValue(c, k, i) + '</small>';
         hint += ' · Right-click to link a variable';
       }
+      const entry = plan?.frames.find(f => f.step === s.id)?.out[j];
+      if (entry?.tones) {
+        const rows = entry.tones;
+        contents = '<span>' + esc(k === 'Amplitude' ? rows.length + ' tones · Σ ' + Number(rows.reduce((a,
+            t) => a + t[1], 0).toPrecision(5)) + ' FS' : k === 'MHz' ? entry.values.MHz[0] +
+          ' MHz carrier' : 'Per tone') + '</span>';
+        if (k === 'Amplitude') contents += '<div class="tinySpectrum">' + rows.map(t => '<i style="height:' +
+            Math.max(2, 100 * t[1] / Math.max(.00001, ...rows.map(u => u[1]))) + '%"></i>').join('') +
+          '</div>'
+      }
+      if (firstRow && rackable(c)) contents += slotButton(c, s);
       const picked = active && si === i && (lane === k || !fs.includes(lane) && firstRow);
       rows +=
-        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(digital&&s.enabled&&!c.override)x.TTL=1-x.TTL})}">${contents}</td>`
+        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(x.rack)openRack(c,s);else if(digital&&s.enabled&&!c.override)x.TTL=1-x.TTL})}">${contents}</td>`
     }
     rows += '<td class="tail"></td></tr>'
   }
@@ -780,7 +804,8 @@ function overrides() {
 
 function envelopeStack(c, fs) {
   const details = c.type === 'RWG' ?
-    '<p>Single tone · amplitude in FS · carrier in MHz · phase offset in degrees</p>' : '';
+    '<p>Multi-tone steps show the carrier in these lanes. Open their slot for the full spectrum and summed signal.</p>' :
+    '';
   return details + '<div class="envelopes">' + fs.map(k => {
     const row = '<div class="envTitle"><b>' + esc(laneNames[k]) + '</b><small>' + esc(units[k]) +
       '</small></div>';
@@ -811,16 +836,19 @@ function waves() {
       () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active. Graph shows forced output.' :
       ' · Right-click a number to link a variable. Time axis follows timestep durations.') +
     '</p><p>↳ follows the previous enabled endpoint. Type a value to override. Clear a start field to follow again. Pulses return to their start value.</p>' +
-    envelopeStack(c, fs) + table(['Timestep', 'Duration (ms)', 'Shape', key +
+    envelopeStack(c, fs) + table(['Timestep', 'Slot', 'Duration (ms)', 'Shape', key +
       ' start', key + ' end / peak', 'Parameter', 'Preview'
     ], p.steps.map((s, i) => {
       let v = c.cells[s.id][key];
       return [btn(esc(s.name), () => {
-        si = i;
-        go(0)
-      }), edit(s, 'ms'), ...curveFields(v, key), '<div style="width:145px;height:45px">' + trace(c,
-        key, s
-        .id) + '</div>']
+          si = i;
+          go(0)
+        }), slotButton(c, s), edit(s, 'ms'), ...(c.cells[s.id].rack ? [btn('Edit plug-in', () =>
+          openRack(c, s)), esc(v[2]), '', ''] : curveFields(v, key)),
+        '<div style="width:145px;height:45px">' + trace(c,
+          key, s
+          .id) + '</div>'
+      ]
     }))
 }
 
@@ -954,7 +982,7 @@ function render() {
   showStatus()
 }
 document.onkeydown = e => {
-  if ($('modal').open) return;
+  if ($('modal').open || $('rack').open) return;
   let k = e.key;
   if (/^F([1-9]|11|12)$/.test(k)) {
     e.preventDefault();

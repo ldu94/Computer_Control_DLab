@@ -13,7 +13,7 @@ The editor opens with zero channels and zero timesteps. File → Restore last au
 1. Open **Channels → Scan hardware**. Filter the resource list by type or source. Only Rack probe entries are detected backplane resources. Configured and adapter addresses are candidates. DDS simulation addresses are for editing. Use Manual address to enter another known address.
 2. Choose **Select**, enter the channel name and click **Add to sequence**. The new track appears immediately. Each address can be used only once. Scanning never assigns channels.
 3. Use **+ Timestep** to append a column. Channels and steps can be created in either order. Use the inspector for the selected step. Right-click the time ruler to insert, duplicate, move or delete a step.
-4. Scroll the arrangement horizontally for more steps or vertically for more channels. The pinned labels identify each port. Expand or fold individual RF tracks with the triangle. The lanes display normalized amplitude, frequency in MHz and phase in degrees. RWG shows the single programmed tone at the physical port. It does not display a measured spectrum or independently control extra sidebands.
+4. Scroll the arrangement horizontally for more steps or vertically for more channels. The pinned labels identify each port. Expand or fold individual RF tracks with the triangle. The lanes display normalized amplitude, frequency in MHz and phase in degrees. RWG lanes show the primary tone. Open the rack to see all programmed tones and their calculated spectrum.
 5. Use the height and zoom controls for density. The arrangement uses equal-width steps with elapsed time on the ruler. Traces (F6) uses proportional time.
 
 **Try a scan** — File → RF0 amplitude scan → Variables (F7) → Run Manager → Check list offline → Simulate list. The five one-second shots request 100 MHz at amplitudes 0.01 through 0.05. Event log lists saved runs. Select a run to download its log or restore its sequence.
@@ -24,6 +24,19 @@ The editor opens with zero channels and zero timesteps. File → Restore last au
 - **Run Manager** sets repeat count, random order within each repeat, and delay between shots. Each submitted queue is an immutable snapshot, limited to 10,000 shots and 32 MiB. Browser edits after submission affect future queues. Pause, Resume and Abort work across reloads. Closing a browser does not stop a run. Reloading the page requires reconnecting for a new live queue.
 - **Event log** shows the latest 100 local runs. The runs directory stores sequence snapshots, UTC timestamps, actual order, per-shot variable values and outcomes. Hardware runs add the limits, plans and driver output. These files stay local and are excluded from Git. Manage disk space on the control computer.
 
+## Plug-in racks
+
+Click the ▦ button on a timestep to open the channel’s rack. Choose **Continue**, **Hold** or a plug-in. Digital channels offer Low or High under Hold and default to Low. Give the plug-in an instance name, check its preview and choose **Apply to step**. Cancel discards the draft. Click a named clip to reopen it. **Copy from sequence** makes an independent copy of another instance of the same channel type. Right-click a numeric field to link an existing variable, including a list-driven variable.
+
+| Channel | Library |
+| --- | --- |
+| Analog | Basic function, Coil transport, Bias pulse |
+| DDS | DDS envelope with independent amplitude, frequency and phase, Frequency chirp, Gaussian drive |
+| RWG | RWG waveform with a fixed carrier and shaped amplitude, Evaporation ramp, Multi-tone synth |
+| Digital | Pulse train with delay, width, period in µs and pulse count |
+
+In Multi-tone synth the first row sets the carrier in MHz. Each additional row sets a signed offset in MHz. Each tone has a normalized amplitude and phase in degrees. The preview shows the calculated RF sum and ideal spectral lines. A full Continue inherits the whole bank. Choose Hold to return to one tone. The editor accepts up to 32 distinct tones with summed amplitudes at most one full scale. This is a software bound, not a calibrated equipment limit.
+
 ## Continuing values and trace shapes
 
 New analog, DDS and RWG fields start in **Continue**. An arrow (↳) marks the value inherited from the previous enabled step in the same shot. This is evaluated independently for each parameter on every iteration. Disabling, reordering or editing an earlier step updates the following values. The first enabled step starts at zero volts, zero normalized amplitude, 100 MHz and zero degrees unless specified. TTL cells default to low. Blank GPIB and RS232 fields issue no new command.
@@ -32,6 +45,7 @@ Type a number or link a variable to replace Continue with an explicit Hold. Zero
 
 | Shape | Behavior |
 | --- | --- |
+| Piecewise linear | In the rack, add internal breakpoints with increasing times between 0 and 100% of the step duration. |
 | Linear, Smooth | Straight ramp or cubic smoothstep |
 | Minimum jerk, Cosine | Quintic ramp with zero endpoint velocity and acceleration, or a half-cosine ramp |
 | Exponential | Normalized exponential ramp. Positive curvature changes fastest at the end, negative at the beginning. Zero is linear. |
@@ -79,7 +93,7 @@ The full MOT example is for simulation. File → RF0 bench test creates a separa
 python weiyi.py plan.json limits.example.json
 ```
 
-The example allows only slot 1 RF0 at 100 MHz up to 0.05 normalized amplitude. These numbers are illustrative, not calibrated power limits. Each active port uses one generator and explicitly zeros its other 31. The adapter inserts 500 µs idle stages and only accepts contiguous frames of 500 µs to 8 s, at most 20 s total. These are software restrictions. Fixed carrier RWG holds, main TTL, RWG DIO and FLEX 0/8 holds are supported by the translator. Limits are keyed by port, e.g. main:0 or dio:1:0 with boolean true, flex:8 with a two-number voltage range including zero. DDS, serial, GPIB and ramps remain simulation-only. Ordinary plans containing overrides are rejected. The separate timed override button creates a bounded plan for only the forced channels.
+The example allows only slot 1 RF0 at 100 MHz up to 0.05 normalized amplitude. These numbers are illustrative, not calibrated power limits. By default each active port uses one generator. Static multi-tone plans require explicit per-port limits for `max_tones` and `max_offset_MHz`, and every absolute tone frequency must be in `MHz`. The sum of the amplitudes must fit `max_amp`. Unused generators on active ports are explicitly zeroed. Multi-tone operation has been checked offline only. The adapter inserts 500 µs idle stages and only accepts contiguous frames of 500 µs to 8 s, at most 20 s total. These are software restrictions. Fixed carrier RWG holds, main TTL, RWG DIO and FLEX 0/8 holds are supported by the translator. Limits are keyed by port, e.g. main:0 or dio:1:0 with boolean true, flex:8 with a two-number voltage range including zero. DDS, serial, GPIB and ramps remain simulation-only. Ordinary plans containing overrides are rejected. The separate timed override button creates a bounded plan for only the forced channels.
 
 Hardware mode is experimental and unverified. It requires a compatible lab wys.py, oasm.weiyi, the vendor interfaces, a two-card rack in slots 1 and 3, and exclusive access. For direct CLI use, only the explicit --execute flag requests hardware output. The serial default is COM6, configurable via --serial. Initialization may affect the entire rack. Unlisted TTL and DIO bits are driven low by the mask and listed analog channels return to zero. Verify wiring, termination, allowed power and safe states independently before execution. The browser Stop button cannot interrupt hardware. Never rely on software for emergency shutdown.
 

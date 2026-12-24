@@ -57,6 +57,26 @@ class ServiceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.api("run",dict(self.data,hardware=True))
 
+    def test_tone_bank(self):
+        plan = shot()
+        row = plan["frames"][0]["out"][0]
+        row["values"]["Amplitude"] = [.02,.02,"Hold"]
+        row["tones"] = [[0,.02,0],[-1,.01,90]]
+        with self.assertRaises(ValueError):
+            translate(plan,self.limits)
+        self.limits["rwg:1:0"].update(max_tones=2,max_offset_MHz=1)
+        lanes, stages = translate(plan,self.limits)
+        sbg = stages[1][-1][1]["sbg"]
+        self.assertEqual(sbg[1],(-1,.01,.25))
+        self.assertEqual(len(sbg),32)
+        self.assertTrue(all(sbg[i][1]==0 for i in range(2,32)))
+        row["tones"][1][1]=.04
+        with self.assertRaises(ValueError):
+            translate(plan,self.limits)
+        row["tones"][1]=[1,.01,0]
+        with self.assertRaises(ValueError):
+            translate(plan,self.limits)
+
     def test_rf(self):
         lanes,stages = translate(shot(),self.limits)
         self.assertEqual(lanes,{(1,0):100})

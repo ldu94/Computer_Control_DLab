@@ -96,12 +96,15 @@ function variableUses(name, replacement) {
   }
   for (const c of p.channels)
     for (const cell of [...Object.values(c.cells), c.override]) {
+      if (cell?.rack?.extra)
+        for (const row of cell.rack.extra) row.forEach((_, j) => ref(row, j));
+      if (cell?.rack?.gate) cell.rack.gate.forEach((_, j) => ref(cell.rack.gate, j));
       if (cell)
         for (const v of Object.values(cell))
           if (Array.isArray(v)) {
-            if(v[2]==='Continue'&&cell!==c.override)continue;
+            if (v[2] === 'Continue' && cell !== c.override) continue;
             ref(v, 0);
-            if(shapeOptions[v[2]])ref(v,3);
+            if (shapeOptions[v[2]]) ref(v, 3);
             if (v[2] !== 'Hold' && cell !== c.override) ref(v, 1)
             else if (replacement !== undefined && v[1] === '$' + name) v[1] = replacement ? '$' +
               replacement : v[0]
@@ -434,7 +437,8 @@ async function startQueue(kind, hardware) {
     const data = buildQueue(kind);
     if (hardware) {
       if (!access) throw Error('Connect in Hardware Manager first');
-      const outputs = data.plans[0].frames[0].out.map(x => x.port + ' ' + JSON.stringify(x.values)).join(
+      const outputs = data.plans[0].frames[0].out.map(x => x.port + ' ' + JSON.stringify(x.values) + (x
+        .tones ? ' · tones ' + JSON.stringify(x.tones) : '')).join(
         '\n');
       if (!confirm('LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' + serialPort + '\nFirst frame:\n' +
           outputs +

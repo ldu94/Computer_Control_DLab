@@ -18,7 +18,7 @@ from weiyi import translate, require, SLOTS
 
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT / "runs"
-STATIC = {"index.html", "app.js", "engine.js", "control.js", "style.css"}
+STATIC = {"index.html", "app.js", "engine.js", "control.js", "rack.js", "style.css"}
 lock = threading.RLock()
 job = {"state": "Idle", "busy": False}
 session = None

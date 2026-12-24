@@ -1469,7 +1469,276 @@ footer button:disabled {
   color: #939da8
 }
 
-input.inherited::placeholder{color:#8ed5cd;opacity:1}
-input.inherited{border-style:dashed}
-aside .line select{min-width:105px}
-aside .line label{font-size:11px}
+input.inherited::placeholder {
+  color: #8ed5cd;
+  opacity: 1
+}
+
+input.inherited {
+  border-style: dashed
+}
+
+aside .line select {
+  min-width: 105px
+}
+
+aside .line label {
+  font-size: 11px
+}
+
+/* Insert rack */
+.slot {
+  color: #96ebe0;
+  max-width: 160px;
+  text-overflow: ellipsis;
+  overflow: hidden
+}
+
+.timeline .clip .slot {
+  position: absolute;
+  bottom: 3px;
+  right: 4px;
+  max-width: calc(100% - 9px);
+  background: #1c2633ed;
+  color: #b0e8e5;
+  font-size: 11px;
+  border: 1px solid #495666;
+  padding: 2px 5px
+}
+
+.timeline .clip .slot:hover {
+  border-color: var(--hi);
+  color: white
+}
+
+.timeline .first .clip svg {
+  bottom: 23px;
+  height: calc(100% - 39px)
+}
+
+.timeline .first .clip {
+  min-width: 100px;
+  height: max(var(--h), 77px)
+}
+
+.tinySpectrum {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-evenly;
+  position: absolute;
+  top: 22px;
+  bottom: 24px;
+  width: 100%
+}
+
+.tinySpectrum i {
+  width: 3px;
+  background: var(--hi)
+}
+
+#rack {
+  width: min(1000px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  background: #1b2028;
+  color: #ebf0f6;
+  box-shadow: 0 18px 72px #0009;
+  border-color: #546171;
+  overflow: hidden
+}
+
+#rack::backdrop {
+  background: #060b11a6
+}
+
+#rack[open] {
+  display: flex;
+  flex-direction: column
+}
+
+.rackHeader,
+.rackFooter,
+.rackRow {
+  display: flex;
+  align-items: center;
+  gap: 12px
+}
+
+.rackHeader,
+.rackFooter {
+  background: #303641;
+  padding: 10px 16px;
+  flex: none
+}
+
+.rackHeader b {
+  font-size: 14px;
+  color: var(--hi)
+}
+
+.rackHeader span,
+.rackFooter span {
+  flex: 1
+}
+
+#rack button {
+  margin: 0;
+  width: auto;
+  text-align: center
+}
+
+.rackHeader button {
+  font-size: 17px
+}
+
+.rackMain {
+  display: grid;
+  grid-template-columns: 225px 1fr;
+  min-height: 0;
+  height: min(630px, 72vh)
+}
+
+.deviceList,
+.rackBody {
+  overflow: auto;
+  min-width: 0
+}
+
+.deviceList {
+  background: #242a34;
+  border-right: 1px solid #10151c;
+  padding: 8px
+}
+
+.deviceList h3 {
+  margin: 16px 9px 7px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  font-size: 10px;
+  color: #99a8be
+}
+
+#rack .deviceList button {
+  width: 100%;
+  display: block;
+  text-align: left;
+  padding: 9px 10px;
+  background: transparent;
+  border-color: transparent;
+  white-space: normal;
+  overflow-wrap: anywhere
+}
+
+.deviceList small {
+  display: block;
+  margin-top: 4px;
+  color: #aebdcb;
+  line-height: 1.4
+}
+
+#rack .deviceList button.chosenDevice {
+  background: #224440;
+  border-color: #4bad9f;
+  color: #a6fcf0
+}
+
+#rack .deviceList button:hover {
+  background: #374150
+}
+
+.rackBody {
+  padding: 12px 18px 24px
+}
+
+#rackName {
+  font-size: 15px
+}
+
+.rackRow {
+  gap: 10px;
+  align-items: end;
+  margin: 8px 0
+}
+
+.rackRow label {
+  flex: 1;
+  min-width: 0;
+  margin: 0
+}
+
+.rackRow input,
+.rackRow select {
+  width: 100%;
+  height: 29px
+}
+
+.rackRow input.linked {
+  color: #a4c9ff;
+  background: #294266
+}
+
+.rackRow small {
+  align-self: center;
+  margin-top: 14px
+}
+
+.rackBody label,
+.rackBody p {
+  color: #b8c6d6
+}
+
+.unit {
+  border: 1px solid #3c4655;
+  border-left: 3px solid var(--rackColor);
+  background: #242b35;
+  padding: 10px 12px 4px;
+  margin: 10px 0
+}
+
+.unit strong {
+  color: var(--rackColor)
+}
+
+.rackPlot {
+  background-color: #10151c;
+  background-image: linear-gradient(90deg, #ffffff0e 1px, transparent 1px), linear-gradient(#ffffff09 1px, transparent 1px);
+  background-size: 10% 25%;
+  border: 1px solid #384554;
+  padding: 5px 10px;
+  margin-top: 6px
+}
+
+.rackPlot svg {
+  display: block;
+  height: 63px;
+  width: 100%
+}
+
+.rackPlot small {
+  color: #bfccd9
+}
+
+#rackLink {
+  position: absolute;
+  width: 180px;
+  max-height: 210px;
+  overflow: auto;
+  background: #303744;
+  border: 1px solid #607089;
+  padding: 4px;
+  box-shadow: 0 6px 15px #0006
+}
+
+#rackLink button {
+  width: 100%;
+  text-align: left
+}
+
+#rack .points {
+  padding: 2px 0 8px 18px
+}
+
+#rack button.blue {
+  background: var(--hi);
+  color: #172328
+}

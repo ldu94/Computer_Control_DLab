@@ -192,3 +192,60 @@ for (const mode of shapes.slice(2)) {
   if (isPulse(mode)) assert.equal(sample(v, .5), 4);
   for (let i = 0; i <= 100; i++) assert.ok(sample(v, i / 100) >= 2 && sample(v, i / 100) <= 4)
 }
+
+const synth = rfTest();
+synth.steps.push({
+  ...synth.steps[0],
+  id: 'next'
+});
+const bank = synth.channels[0].cells;
+bank.test.rack = {
+  kind: 'bank',
+  name: 'Two tones',
+  extra: [
+    [1, .02, 90]
+  ]
+};
+bank.test.MHz = [100, 100, 'Hold'];
+bank.test['Phase °'] = [0, 0, 'Hold'];
+bank.next = blank('RWG');
+let compiled = compile(synth);
+assert.equal(compiled.frames[0].out[0].tones.length, 2);
+assert.equal(compiled.frames[1].out[0].tones[1][2], 90);
+bank.next.Amplitude = [0, 0, 'Hold'];
+assert.equal(compile(synth).frames[1].out[0].tones, undefined);
+bank.test.rack.extra.push([1, .01, 0]);
+assert.throws(() => compile(synth), /distinct/);
+bank.test.rack.extra = [
+  [1, .99, 0]
+];
+assert.throws(() => compile(synth), /Total amplitude/);
+const knots = rfTest();
+knots.channels[0].cells.test.Amplitude = [0, .1, 'Piecewise linear', [
+  [25, .4],
+  [50, .8]
+]];
+let pw = compile(knots).frames[0].out[0].values.Amplitude;
+assert.equal(sample(pw, .25), .4);
+assert.equal(sample(pw, .125), .2);
+assert.equal(sample(pw, 1), .1);
+knots.channels[0].cells.test.Amplitude[3][0][0] = 55;
+assert.throws(() => compile(knots), /increasing/);
+const gates = rfTest();
+gates.channels = [{
+  type: 'Digital',
+  name: 'TTL',
+  id: 'gate',
+  port: 'main:0',
+  cells: {
+    test: {
+      TTL: 0,
+      rack: {
+        kind: 'train',
+        name: 'Gate train',
+        gate: [100, 50, 200, 3]
+      }
+    }
+  }
+}];
+assert.equal(compile(gates).frames.map(f => f.out[0].values.TTL).join(''), '0101010');

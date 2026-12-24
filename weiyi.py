@@ -59,9 +59,24 @@ def translate(plan, limits):
                         and 0 <= amp <= limit["max_amp"] <= 1, port)
                 require(lanes.get((slot, ch), mhz) == mhz, "Carrier changes require separate iterations")
                 lanes[slot, ch] = mhz
-                if amp:
+                tones = row.get("tones", [[0, amp, phase]])
+                require(1 <= len(tones) <= min(32, limit.get("max_tones", 1)), f"Tone count blocked on {port}")
+                require(tones[0] == [0, amp, phase], "Tone bank carrier mismatch")
+                require(len({t[0] for t in tones}) == len(tones), "Repeated tone")
+                entries = {}
+                for i, (offset, level, degrees) in enumerate(tones):
+                    require(all(type(n) in (int, float) and math.isfinite(n) for n in
+                                (offset, level, degrees)), "Invalid tone value")
+                    frequency = mhz + offset
+                    require(0 < frequency and level >= 0 and abs(offset) <= limit.get("max_offset_MHz", 0)
+                            and (frequency in allowed if isinstance(allowed, list) else frequency == allowed),
+                            f"Unapproved tone on {port}")
+                    entries[i] = (offset, level, (degrees % 360)/360)
+                total_amp = sum(t[1] for t in tones)
+                require(total_amp <= limit["max_amp"], f"Combined amplitude exceeds limit on {port}")
+                if total_amp:
                     for i in range(32):
-                        cards[slot]["sbg"][32*ch+i] = (0., amp if not i else 0., (phase % 360)/360)
+                        cards[slot]["sbg"][32*ch+i] = entries.get(i, (0., 0., 0.))
             else:
                 raise ValueError(f"Unsupported {kind} or address {port}")
         require(seen and (ports is None or seen == ports), "Port list changed or empty")

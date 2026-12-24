@@ -265,6 +265,31 @@ function compile(p, index = p.iteration) {
       end
     })
   }
+  // A train is local to its step and never changes the base digital value.
+  for (const c of p.channels)
+    for (const s of steps) {
+      const r = c.cells[s.id].rack;
+      if (!r || c.override) continue;
+      check(typeof r.name === 'string' && r.name.trim(), 'Name the plug-in');
+      if (r.kind === 'train') {
+        const [delay, width, period, repeats] = r.gate.map(num);
+        check(c.type === 'Digital' && [delay, width, period, repeats].every(Number.isSafeInteger) && delay >=
+          0 &&
+          width > 0 && period >= width && repeats > 0 && repeats <= 1024 && delay + (repeats - 1) * period +
+          width <= s.us,
+          'Check pulse width, period, count and timestep duration');
+        const start = s.start + delay;
+        check(!pulses.some(x => x.ch === c.id && x.start < s.end && s.start < x.end),
+          'Remove overlapping pulse definitions');
+        for (let i = 0; i < repeats; i++) pulses.push({
+          ch: c.id,
+          name: r.name,
+          start: start + i * period,
+          end: start + i * period + width,
+          value: 1
+        });
+      }
+    }
   const cuts = [...new Set([0, ...steps.map(s => s.end), ...pulses.flatMap(x => [x.start, x.end])])].sort((a,
     b) => a - b);
   // Store endpoints per channel and parameter, scoped to this iteration.
@@ -298,7 +323,31 @@ function compile(p, index = p.iteration) {
         if (k === 'MHz') check(Math.min(a, b) > 0, 'Frequency must be positive');
         values[k] = wave
       }
+      // A completely continued RWG cell retains the whole tone bank.
+      let tones;
+      if (c.type === 'RWG' && !c.override) {
+        const last = endpoints.get(c);
+        if (cell.rack?.kind === 'bank') {
+          check(fields('RWG').every(k => values[k][2] === 'Hold'),
+          'Tone bank requires static parameters');
+          tones = [
+            [0, values.Amplitude[0], values['Phase °'][0]], ...cell.rack.extra.map(row => row.map(num))
+          ];
+          check(tones.length <= 32 && new Set(tones.map(t => t[0])).size === tones.length,
+            'Use up to 32 distinct tone frequencies');
+          check(tones.every(t => t.length === 3 && values.MHz[0] + t[0] > 0 && t[1] >= 0) && tones.reduce(
+              (a, t) => a + t[1], 0) <= 1,
+            'Check frequencies and amplitudes. Total amplitude must be at most 1 FS.');
+        } else if (fields('RWG').every(k => cell[k][2] === 'Continue')) tones = last.tones;
+        if (end === s.end) last.tones = tones
+      }
       out.push({
+        ...(tones ? {
+          tones
+        } : {}),
+        ...(cell.rack ? {
+          plugin: cell.rack.name
+        } : {}),
         id: c.id,
         type: c.type,
         port: c.port,
@@ -364,13 +413,21 @@ function initialValue(k) {
 }
 
 function waveform(v, k, previous, num, override) {
-  if (!Array.isArray(v) || !shapes.includes(v[2])) throw Error('Bad waveform');
+  if (!Array.isArray(v) || !(shapes.includes(v[2]) || v[2] === 'Piecewise linear')) throw Error(
+    'Bad waveform');
   const mode = override ? 'Hold' : v[2];
   if (mode === 'Continue') return [previous, previous, 'Hold'];
   const start = v[0] == null || v[0] === '' ? previous : num(v[0]);
   const end = hasEnd(mode) ? num(v[1]) : start;
   const result = [start, end, mode],
     opt = shapeOptions[mode];
+  if (mode === 'Piecewise linear') {
+    const points = v[3].map(([percent, y]) => [num(percent) / 100, num(y)]);
+    if (!points.length || points.some(([x, y], i) => x <= 0 || x >= 1 || (i && x <= points[i - 1][0]) ||
+        (k === 'MHz' && y <= 0) || (k === 'Amplitude' && (y < 0 || y > 1)))) throw Error(
+      'Use increasing internal times between 0 and 100% and valid levels');
+    result.push(points)
+  }
   if (opt) {
     const n = num(v[3] ?? opt.value);
     if (n < opt.min || n > opt.max) throw Error(opt.name + ' must be between ' + opt.min + ' and ' + opt.max);
@@ -386,6 +443,16 @@ function sample(v, x) {
   if (x >= 1) return isPulse(shape) ? a : b;
   let t = x;
   switch (shape) {
+    case 'Piecewise linear': {
+      let x0 = 0,
+        y0 = a;
+      for (const [x1, y1] of [...param, [1, b]]) {
+        if (x <= x1) return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        x0 = x1;
+        y0 = y1
+      }
+      break
+    }
     case 'Smooth':
       t = x * x * (3 - 2 * x);
       break;
