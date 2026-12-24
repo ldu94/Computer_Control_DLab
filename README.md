@@ -14,6 +14,16 @@ Install Python 3.10+ on the computer attached to the experiment. Open **Start.ba
 - **Run Manager** sets repeat count, random order within each repeat, and delay between shots. Each submitted queue is an immutable snapshot, limited to 10,000 shots and 32 MiB. Browser edits after submission affect future queues. Pause, Resume and Abort work across reloads. Closing a browser does not stop a run. Reloading the page requires reconnecting for a new live queue.
 - **Event log** shows the latest 100 local runs. The runs directory stores sequence snapshots, UTC timestamps, actual order, per-shot variable values and outcomes. Hardware runs add the limits, plans and driver output. These files stay local and are excluded from Git. Manage disk space on the control computer.
 
+## Variables and lists (F7)
+
+1. Enter values in a numbered list, one per line, or paste comma-separated values. Alternatively select a list in **List Filler**. Step uses Start, Stop and a signed increment. Linear and Logarithmic use a point count and include both endpoints. Fill replaces the target list.
+2. Click **+ Variable** beneath the list, then edit its name. You can also add a variable above the table and choose Manual, Equation or a numbered list as its source. More than one variable can share a list without adding scan dimensions.
+3. Right-click a trace in the sequence grid and select its parameter, or right-click any numeric waveform field in the timestep inspector, analog, DDS, RWG or override editor. Choose a variable, or create one from the current value or an enabled list. Linked fields appear in blue. Right-click again and choose **Manual** to keep the current resolved value. Timestep durations and TTL pulse offsets use the same picker. Shape, hardware address and units are separate settings.
+4. Each enabled list contributes to the scan. A comma joins lists of equal length. A × after a list starts a new nested group at the next enabled list. For example, lengths 2, 2 and 3 with a comma after List 1 and × after List 2 produce six iterations. The last group varies fastest. Shuffle changes one column's order. Use Run Manager randomization to preserve paired rows.
+5. **Lock Lists** validates variable sources and protects list and variable edits. Preview an iteration by clicking its number, then simulate the list in Run Manager. Locking is optional. Save JSON to keep all assignments.
+
+Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example: define detuning from List 1 and set an equation variable called frequency to 80 + detuning. Link frequency to the MHz field. Units are descriptive and there is no automatic conversion. Renaming a variable updates links and equations. A linked variable cannot be deleted. Older web sequences with inline lists are migrated on load.
+
 ## Hardware setup
 
 1. Use the Python environment with the lab's wys.py and working vendor drivers. Review the full rack wiring, including lines outside the experiment.

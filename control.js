@@ -9,7 +9,8 @@ let inventory = null,
   serviceMessage = '',
   busyScan = false;
 const gen = {
-  kind: 'Linear',
+  kind: 'Step',
+  step: '1',
   start: '1',
   end: '10',
   points: '10',
@@ -33,51 +34,190 @@ function benchScan() {
 }
 
 function generate() {
+  upgradeLists(p);
   const a = Number(gen.start),
     b = Number(gen.end),
-    n = Number(gen.points),
+    step = Number(gen.step),
+    byStep = gen.kind === 'Step',
     logarithmic = gen.kind === 'Logarithmic';
-  if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isInteger(n) || n < 2 || n > 10000 ||
-    logarithmic && Math.min(a, b) <= 0) throw Error(
-    'Use 2–10000 points and positive endpoints for log spacing');
-  p.vars[gen.target].values = Array.from({
+  const n = byStep ? Math.floor((b - a) / step + 1e-10) + 1 : Number(gen.points);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isInteger(n) || n < (byStep ? 1 : 2) || n >
+    10000 ||
+    byStep && (!Number.isFinite(step) || step === 0) || logarithmic && Math.min(a, b) <= 0) throw Error(
+    'Check the endpoints, step direction and number of points. Logarithmic endpoints must be positive.');
+  const l = p.lists[gen.target];
+  if (!l || p.locked) throw Error('Select an unlocked list');
+  l.values = Array.from({
     length: n
   }, (_, i) => {
     let r = i / (n - 1);
-    return Number((logarithmic ? Math.exp(Math.log(a) * (1 - r) + Math.log(b) * r) : a + (b - a) * r)
-      .toPrecision(12))
-  }).join(', ');
+    return Number((byStep ? a + i * step : logarithmic ? Math.exp(Math.log(a) * (1 - r) + Math.log(b) *
+      r) : a + (b - a) * r).toPrecision(12))
+  }).join('\n');
+  l.enabled = true;
+  p.iteration = 0
+}
+
+function addVariable(list = 0, name = '', value = '0') {
+  if (!name) {
+    let n = 1;
+    while (p.vars.some(v => v.name === 'var' + n)) n++;
+    name = 'var' + n
+  }
+  if (!/^[a-zA-Z_]\w*$/.test(name) || p.vars.some(v => v.name === name)) throw Error(
+    'Use a unique name starting with a letter or underscore');
+  if (list) {
+    p.lists[list - 1].enabled = true;
+    gen.target = list - 1
+  }
+  p.vars.push({
+    name,
+    list,
+    values: String(value),
+    unit: ''
+  });
+  return name
+}
+
+function variableUses(name, replacement) {
+  let hits = 0;
+
+  function ref(o, k) {
+    if (String(o[k]).trim() === '$' + name) {
+      hits++;
+      if (replacement) o[k] = '$' + replacement
+    }
+  }
+  for (const s of p.steps) ref(s, 'ms');
+  for (const x of p.pulses) {
+    ref(x, 'a');
+    ref(x, 'b')
+  }
+  for (const c of p.channels)
+    for (const cell of [...Object.values(c.cells), c.override]) {
+      if (cell)
+        for (const v of Object.values(cell))
+          if (Array.isArray(v)) {
+            ref(v, 0);
+            if (v[2] !== 'Hold' && cell !== c.override) ref(v, 1)
+            else if (replacement !== undefined && v[1] === '$' + name) v[1] = replacement ? '$' +
+              replacement : v[0]
+          }
+    }
+  for (const v of p.vars)
+    if (v.formula) {
+      const changed = v.values.replace(/(?:\d*\.\d+|\d+\.?\d*)(?:[eE][+-]?\d+)?|\$?[a-zA-Z_]\w*/g, t => {
+        if (t === name || t === '$' + name) {
+          hits++;
+          return replacement ? (t.startsWith('$') ? '$' : '') + replacement : t
+        }
+        return t
+      });
+      if (replacement) v.values = changed
+    }
+  return hits
+}
+
+function renameVariable(v, name) {
+  if (name === v.name) return;
+  if (!/^[a-zA-Z_]\w*$/.test(name) || p.vars.some(x => x.name === name)) throw Error(
+    'Choose a unique variable name');
+  variableUses(v.name, name);
+  v.name = name
+}
+
+function sourceOptions() {
+  return [
+    ['manual', 'Manual'],
+    ['formula', 'Equation'], ...p.lists.map((l, i) => [i + 1, 'List ' + (i + 1) + (l.enabled ? '' :
+      ' (off)')])
+  ]
+}
+
+function changeSource(v, type) {
+  if (type === 'manual' || type === 'formula') {
+    v.values = String(plan?.variables[v.name] ?? 0);
+    v.list = 0;
+    v.formula = type === 'formula'
+  } else {
+    v.list = Number(type);
+    v.formula = false;
+    gen.target = v.list - 1;
+    const l = p.lists[gen.target];
+    l.enabled = true;
+    if (!l.values.trim()) l.values = String(plan?.variables[v.name] ?? 0)
+  }
+  p.iteration = 0
+}
+
+function shuffle(l, n) {
+  const a = listNumbers(l.values, n);
+  for (let i = a.length - 1; i > 0; i--) {
+    const k = Math.floor(Math.random() * (i + 1));
+    [a[i], a[k]] = [a[k], a[i]]
+  }
+  l.values = a.join('\n');
   p.iteration = 0
 }
 
 function variables() {
-  gen.target = Math.min(gen.target, Math.max(0, p.vars.length - 1));
-  return '<h2>Variables and lists</h2><p>Use $name in any numeric waveform, pulse offset or timestep duration. Lists accept comma-separated values. A single value stays constant. Units are labels.</p>' +
-    line(btn('+ Variable', () => {
-        let n = p.vars.length;
-        while (p.vars.some(x => x.name === 'var' + n)) n++;
-        gen.target = p.vars.push({
-          name: 'var' + n,
-          values: '0',
-          unit: ''
-        }) - 1
-      }),
-      sel(p.nested ? 'nested' : 'zipped', [
-        ['zipped', 'Advance together'],
-        ['nested', 'Nested · last list fastest']
-      ], v => {
-        p.nested = v === 'nested';
+  gen.target = Math.min(gen.target, p.lists.length - 1);
+  const locked = !!p.locked;
+  let resolved = {};
+  try {
+    resolved = resolveVariables(p, p.iteration).variables
+  } catch {}
+  const vars = table(['Name', 'Source', 'Value or equation', 'Current', 'Unit', 'Links', ''], p.vars.map(
+    v => [
+      input(v.name, x => renameVariable(v, x), 'Variable name'),
+      sel(v.list || (v.formula ? 'formula' : 'manual'), sourceOptions(), x => changeSource(v, x)),
+      v.list ? 'List ' + v.list : edit(v, 'values'), esc(resolved[v.name] ?? '—'), edit(v, 'unit'),
+      variableUses(v.name),
+      btn('Delete', () => {
+        if (variableUses(v.name)) throw Error('Unlink this variable before deleting it.');
+        variableUses(v.name, null);
+        p.vars.splice(p.vars.indexOf(v), 1)
+      }, 'red')
+    ]));
+  const lists = p.lists.map((l, i) => {
+    const n = i + 1;
+    let size = 0;
+    try {
+      size = listNumbers(l.values, n).length
+    } catch {}
+    return '<section class="listcol"><div class="listhead ' + (l.enabled ? (size ? 'on' : 'bad') : '') +
+      '">' + btn('List ' + n, () => gen.target = i, gen.target === i ? 'chosenList' : '') + btn(l
+        .enabled ? 'On' : 'Off', () => {
+          l.enabled = !l.enabled;
+          p.iteration = 0
+        }) + '</div>' +
+      `<textarea aria-label="List ${n}" rows="8" data-change="${hook(x=>{l.values=x;l.enabled=!!x.trim();p.iteration=0})}">${esc(l.values)}</textarea>` +
+      '<div>' + size + ' values ' + (i === p.lists.length - 1 ? '' : btn(l.cross ? '×' : ',', () => {
+        l.cross = !l.cross;
         p.iteration = 0
+      }, 'separator')) + '</div>' +
+      btn('Shuffle', () => shuffle(l, n), '', !size) + btn('+ Variable', () => {
+        if (!size) throw Error('Fill List ' + n + ' first');
+        addVariable(n)
+      }) + '</section>'
+  }).join('');
+  return '<h2>Variables and lists</h2>' + line(btn(locked ? 'Unlock Lists' : 'Lock Lists', () => {
+        if (!locked) resolveVariables(p, p.iteration);
+        p.locked = !locked
       }),
-      btn('Reset iteration', () => p.iteration = 0), btn('Run Manager', () => go(11))) +
-    '<div class="vars">' + table(['Name', 'Values', 'Unit', 'Current', ''], p.vars.map(v => [edit(v, 'name'),
-      edit(v, 'values'), edit(v, 'unit'), esc(plan?.variables[v.name] ?? '—'), remove(p.vars, v)
-    ])) + '</div>' +
-    (p.vars.length ? '<fieldset><legend>Generate list</legend>' + line(lab('Replace', sel(gen.target, p.vars
-      .map((v, i) => [i, v.name]), v => gen.target = +v)), lab('Spacing', choose(gen, 'kind', ['Linear',
-      'Logarithmic'
-    ])), lab('Start', edit(gen, 'start')), lab('End', edit(gen, 'end')), lab('Points', edit(gen,
-      'points')), btn('Generate', generate)) + '</fieldset>' : '') + previewList()
+      btn('Reset iteration', () => p.iteration = 0), btn('Run Manager', () => go(11)), plan ? plan.count +
+      ' iterations' : 'Check list settings') +
+    '<fieldset class="varpage" ' + (locked ? 'disabled' : '') + '><legend>Variables</legend>' + btn(
+      'Add Variable', () => addVariable()) +
+    ' &nbsp; Choose Manual, Equation or a numbered list. Use variable names in equations, for example 2 * detuning + 80.' +
+    '<div class="vars">' + vars + '</div>' +
+    '<fieldset><legend>List Filler</legend>' + line(lab('Target', sel(gen.target, p.lists.map((l, i) => [i,
+      'List ' + (i + 1)
+    ]), x => gen.target = +x)), lab('Spacing', choose(gen, 'kind', ['Step', 'Linear', 'Logarithmic'])), lab(
+      'Start', edit(gen, 'start')), lab('Stop', edit(gen, 'end')), gen.kind === 'Step' ? lab('Step', edit(
+      gen, 'step')) : lab('Points', edit(gen, 'points')), btn('Fill', generate)) + '</fieldset>' +
+    '<p>Paste one value per line or separate with commas. Click the separator after a list to switch between paired (,) and nested (×). The last group advances fastest.</p><div class="listrow">' +
+    lists + '</div></fieldset>' + previewList()
 }
 
 function previewList() {
@@ -185,7 +325,7 @@ async function connect() {
   }
   if (!confirm('Confirm FLEX on ' + serialPort +
       ' and RWG cards in slots 1 and 3. The driver opens at execution. Verify all rack outputs and limits before use.'
-      )) return;
+    )) return;
   const result = await api('connect', {
     serial: serialPort,
     confirmed: true,
@@ -210,7 +350,7 @@ function hardwarePage() {
     '<p>Main USB selection uses wys.intf_usb. ' + (info.live ? 'Hardware requests enabled.' :
       'Simulation only. Restart with python server.py --live to allow hardware requests.') + '</p>' +
     '<p>' + Object.entries(info.drivers).map(([k, v]) => esc(k) + ' ' + (v ? 'found' : 'missing')).join(
-    ' · ') + '</p>' +
+      ' · ') + '</p>' +
     info.notes.map(x => '<p>' + esc(x) + '</p>').join('') + '</fieldset>' +
     table(['Serial port', 'Description', 'Serial number'], info.ports.map(x => [esc(x.device), esc(x
       .description), esc(x.serial || '—')])) +
@@ -218,14 +358,14 @@ function hardwarePage() {
     table(['Detected slot', 'Model', 'Firmware'], info.cards.map(x => [esc(x.slot), esc(x.model), esc(x
       .firmware ?? 'Unknown')])) +
     line(btn('Download limits template', () => download({
-        'rwg:1:0': {
-          MHz: 100,
-          max_amp: 0.05
-        }
-      }, 'limits.example.json')), btn('Add detected channels', () => populate(items.filter(x => x.source ===
-        'Rack probe')), '', !items.some(x => x.source === 'Rack probe')), btn('Add approved channels', () =>
-        populate(items.filter(x => Object.hasOwn(info.limits, x.port))), '', !Object.keys(info.limits).length
-        ), btn('Channel Manager', () => go(8))) +
+      'rwg:1:0': {
+        MHz: 100,
+        max_amp: 0.05
+      }
+    }, 'limits.example.json')), btn('Add detected channels', () => populate(items.filter(x => x.source ===
+      'Rack probe')), '', !items.some(x => x.source === 'Rack probe')), btn('Add approved channels', () =>
+      populate(items.filter(x => Object.hasOwn(info.limits, x.port))), '', !Object.keys(info.limits).length
+    ), btn('Channel Manager', () => go(8))) +
     '<p>Configured and adapter addresses are possibilities, not detected devices. Limits come from limits.json on the controller computer. Adding channels only edits the sequence.</p>' +
     table(['Type', 'Address', 'Source', 'Limits', 'Sequence'], items.map(x => [x.type, esc(x.port), x.source,
       esc(JSON.stringify(info.limits[x.port] ?? 'Blocked')), p.channels.some(c => c.port === x.port) ?
@@ -272,7 +412,7 @@ function buildQueue(kind) {
     repeat = kind === 'override' ? 1 : Number(q.repeats ?? 1),
     plans = [];
   if (!Number.isInteger(repeat) || repeat < 1 || repeat * (kind === 'list' ? base.count : 1) > 10000)
-  throw Error('Choose 1–10000 total shots');
+    throw Error('Choose 1–10000 total shots');
   for (let n = 0; n < repeat; n++) {
     let indices = kind === 'list' ? Array.from({
       length: base.count
@@ -300,7 +440,7 @@ async function startQueue(kind, hardware) {
       if (!confirm('LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' + serialPort + '\nFirst frame:\n' +
           outputs +
           '\nReview the entire sequence before confirming. Initialization affects the rack. Stop cancels future shots only. Proceed?'
-          )) return
+        )) return
     }
     currentJob = await api('run', {
       ...data,

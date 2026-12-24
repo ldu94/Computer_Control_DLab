@@ -37,7 +37,10 @@ const sel = (v, items, f) =>
   `<select data-change="${hook(f)}">${items.map(i=>{let [a,b]=Array.isArray(i)?i:[i,i];return `<option value="${esc(a)}" ${a==v?'selected':''}>${esc(b)}</option>`}).join('')}</select>`;
 const lab = (name, html) => '<label>' + name + html + '</label>',
   line = (...x) => '<div class="line">' + x.join('') + '</div>';
-const edit = (o, k) => input(o[k], v => o[k] = v, k),
+const edit = (o, k) => Array.isArray(o) && typeof k === 'number' ? parameter(o, k, k ? 'End value' :
+    'Start value') :
+  k === 'ms' ? parameter(o, k, 'Duration (ms)') : k === 'a' || k === 'b' ? parameter(o, k, k === 'a' ?
+    'Start offset (µs)' : 'End offset (µs)') : input(o[k], v => o[k] = v, k),
   choose = (o, k, items) => sel(o[k], items, v => o[k] = v);
 const idList = l => l.map(x => [x.id, x.name]),
   table = (h, rows) => '<table><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') +
@@ -98,10 +101,17 @@ document.addEventListener('pointerdown', e => {
 document.addEventListener('change', e => {
   if (e.target.hasAttribute('data-change')) {
     let f = callbacks[e.target.dataset.change];
-    if (pending) {
+    if (pending && !e.target.closest('dialog')) {
       let before = JSON.stringify(p);
-      f(e.target.value);
-      remember(before)
+      try {
+        f(e.target.value);
+        remember(before)
+      } catch (error) {
+        p = JSON.parse(before);
+        pending = null;
+        alert(error.message);
+        render()
+      }
     } else {
       const next = nextField;
       act(f, e.target.value);
@@ -111,10 +121,15 @@ document.addEventListener('change', e => {
   }
 });
 document.addEventListener('click', e => {
+  if (e.target === $('modal') && e.target.classList.contains('picker')) {
+    const b = e.target.getBoundingClientRect();
+    if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) e.target
+      .close()
+  }
   let el = e.target.closest('[data-click]');
   pending = null;
   nextField = null;
-  if (el) {
+  if (el && !el.disabled) {
     if (el.closest('dialog')) $('modal').close();
     act(callbacks[el.dataset.click], e)
   }
@@ -255,16 +270,81 @@ function trace(c, k, id = null, large = false) {
   return `<svg viewBox="${large?'-54 0 1020 198':'0 0 120 44'}" preserveAspectRatio="none">${grid}<path d="${path}" stroke="${color}" stroke-width="${large?1.5:1}" fill="none" vector-effect="non-scaling-stroke"/></svg>`
 }
 
+function parameter(o, k, label) {
+  const value = String(o[k]).trim(),
+    linked = value.startsWith('$'),
+    name = value.slice(1);
+  const resolved = plan?.variables[name];
+  const hint = (linked ? name + ' = ' + (resolved ?? 'unresolved') + ' · ' : '') +
+    'Right-click to select a variable';
+  return `<input class="parameter${linked?' linked':''}" aria-label="${esc(label)}" title="${esc(hint)}" data-param="${hook(e=>pickVariable(e,o,k,label))}" data-change="${hook(v=>o[k]=v.trim())}" value="${esc(value)}" ${linked?'readonly':''}>`
+}
+
+function popMenu(e, title, html) {
+  const d = $('modal');
+  d.classList.add('picker');
+  d.addEventListener('close', () => {
+    if (!d.open) {
+      d.classList.remove('picker');
+      d.removeAttribute('style')
+    }
+  }, {
+    once: true
+  });
+  menu(esc(title), html);
+  d.style.left = Math.max(0, Math.min(e.clientX, innerWidth - d.offsetWidth - 5)) + 'px';
+  d.style.top = Math.max(0, Math.min(e.clientY, innerHeight - d.offsetHeight - 5)) + 'px'
+}
+
+function tracePicker(e, c, s) {
+  const cell = c.override || c.cells[s.id],
+    title = c.name + ' · ' + (c.override ? 'Override' : s.name);
+  const entries = fields(c.type).flatMap(k => {
+    const v = cell[k];
+    return (c.override || v[2] === 'Hold' ? [0] : [0, 1]).map(i => {
+      const name = k + (c.override || v[2] === 'Hold' ? '' : i ? ' end' : ' start');
+      return btn(esc(name) + '<span>' + esc(v[i]) + '</span>', () => pickVariable(e, v, i, name))
+    })
+  });
+  popMenu(e, title, entries.join(''))
+}
+
+function pickVariable(e, o, k, label) {
+  const raw = String(o[k]).trim(),
+    linked = raw.startsWith('$');
+  let values = {};
+  try {
+    values = resolveVariables(p, p.iteration).variables
+  } catch {}
+  const manual = linked ? values[raw.slice(1)] ?? '' : raw;
+  const options = p.vars.map(v => btn(esc(v.name) + '<span>' + esc(values[v.name] ?? '?') + ' ' + esc(v
+      .unit || '') + (v.list ? ' · List ' + v.list : '') + '</span>', () => o[k] = '$' + v.name, raw ===
+    '$' + v.name ? 'active' : '')).join('');
+  const create = p.locked ? '' :
+    '<hr><label>New variable<input id="bindName" placeholder="Name"></label><select id="bindSource"><option value="0">Manual</option>' +
+    p.lists.map((l, i) => l.enabled ? '<option value="' + (i + 1) + '">List ' + (i + 1) + '</option>' : '')
+    .join('') + '</select>' + btn('Create and link', () => {
+      let name = $('bindName').value.trim();
+      if (!name) throw Error('Enter a variable name');
+      o[k] = '$' + addVariable(+$('bindSource').value, name, manual || 0)
+    });
+  popMenu(e, label, btn('Manual' + (linked ? ' · unlink' : '') + '<span>' + esc(manual) + '</span>', () => o[
+      k] = manual) +
+    '<div class="choices">' + options + '</div>' + create + btn('Variables and lists (F7)', () => go(6)))
+}
+
 function cellEdit(c, x, constant = false) {
   if (c.type === 'Digital') return line(...['Low · 0', 'High · 1'].map((n, i) => btn(n, () => x.TTL = i, x
     .TTL === i ? 'blue' : '')));
   if ('Command' in x) return lab('Device command', edit(x, 'Command'));
   return fields(c.type).map(k => {
-    let v = x[k];
-    return constant ? lab(k, edit(v, 0)) : '<h3>' + k + '</h3>' + line(choose(v, 2, ['Hold', 'Linear',
-      'Smooth'
-    ]), edit(v, 0), v[2] !== 'Hold' ? edit(v, 1) : '')
-  }).join('') + '<p class="muted">Enter a number or $variable. Ramps use start and end values.</p>'
+      let v = x[k];
+      return constant ? lab(k, parameter(v, 0, k + ' start')) : '<h3>' + k + '</h3>' + line(choose(v, 2, [
+        'Hold', 'Linear',
+        'Smooth'
+      ]), parameter(v, 0, k + ' start'), v[2] !== 'Hold' ? parameter(v, 1, k + ' end') : '')
+    }).join('') +
+    '<p class="muted">Right-click a number to link a variable. Ramps use start and end values.</p>'
 }
 
 function inspector() {
@@ -361,7 +441,7 @@ function sequence() {
           hint += ' · ' + k + ' ' + v[0] + (v[2] !== 'Hold' ? ' → ' + v[1] : '')
         }
         html +=
-          `<td title="${esc(hint)}" class="${cls} ${si===i&&ci===j?'pick':''}" data-click="${hook(()=>{si=i;ci=j;if(s.enabled&&digital&&!c.override)x.TTL=1-x.TTL})}">${content}</td>`
+          `<td ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} title="${esc(hint)}" class="${cls} ${si===i&&ci===j?'pick':''}" data-click="${hook(()=>{si=i;ci=j;if(s.enabled&&digital&&!c.override)x.TTL=1-x.TTL})}">${content}</td>`
       });
       html += '</tr>'
     })
@@ -369,6 +449,12 @@ function sequence() {
   return html + '</tbody></table></div></div>' + inspector()
 }
 document.oncontextmenu = e => {
+  const field = e.target.closest('[data-param]');
+  if (field) {
+    e.preventDefault();
+    callbacks[field.dataset.param](e);
+    return
+  }
   let el = e.target.closest('[data-step]');
   if (el) {
     e.preventDefault();
@@ -465,7 +551,8 @@ function waves() {
   return '<h2>' + t + ' waveform editor</h2>' + line(sel(c.id, idList(cs), id => ci = p.channels.findIndex(
       x => x.id === id)), ...fs.map(k => btn(k, () => key = k, k === key ? 'active' : '')), btn('Override',
       () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active. Graph shows forced output.' :
-      ' · Time axis follows timestep durations.') + '</p><div class="wave-label">' + esc(c.name) + ' — ' +
+      ' · Right-click a number to link a variable. Time axis follows timestep durations.') +
+    '</p><div class="wave-label">' + esc(c.name) + ' — ' +
     esc(key) + '</div>' + trace(c, key, null, true) + table(['Timestep', 'Duration (ms)', 'Shape', key +
       ' start', key + ' end', 'Preview'
     ], p.steps.map((s, i) => {
@@ -473,8 +560,10 @@ function waves() {
       return [btn(esc(s.name), () => {
           si = i;
           go(0)
-        }), edit(s, 'ms'), choose(v, 2, ['Hold', 'Linear', 'Smooth']), edit(v, 0), v[2] === 'Hold' ?
-        '—' : edit(v, 1), '<div style="width:145px;height:45px">' + trace(c, key, s.id) + '</div>'
+        }), edit(s, 'ms'), choose(v, 2, ['Hold', 'Linear', 'Smooth']), parameter(v, 0, key + ' start'),
+        v[2] === 'Hold' ?
+        '—' : parameter(v, 1, key + ' end'), '<div style="width:145px;height:45px">' + trace(c, key, s
+          .id) + '</div>'
       ]
     }))
 }
@@ -542,6 +631,7 @@ const plotSizes = new ResizeObserver(entries => {
 });
 
 function render() {
+  upgradeLists(p);
   let old = $('matrix'),
     sx = old?.scrollLeft || 0,
     sy = old?.scrollTop || 0,
@@ -584,7 +674,7 @@ function render() {
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
     btn('Save', save);
   $('tabs').innerHTML = pages.map((x, i) => btn(x + (i < 8 ? ' (F' + (i + 1) + ')' : i === 10 ? ' (F11)' :
-    ''), () => go(i),
+      ''), () => go(i),
     page === i ? 'active' : '')).join('');
   let content = [sequence, overrides, waves, waves, waves, traces, variables, pulses, channels, eventPage,
     hardwarePage, runPage
@@ -601,7 +691,7 @@ function render() {
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + btn('Run Current Iteration', () =>
       simulate(false), 'blue', !plan) + btn('Run list  F12', () => simulate(true), '', !plan) + btn('Pause',
-    () => command('pause')) + btn('Resume', () => command('resume')) + btn('Stop', haltQueue, 'red');
+      () => command('pause')) + btn('Resume', () => command('resume')) + btn('Stop', haltQueue, 'red');
   showStatus()
 }
 document.onkeydown = e => {

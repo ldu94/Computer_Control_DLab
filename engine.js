@@ -78,33 +78,144 @@ function example() {
   return p
 }
 
+// Convert older inline scans without changing the order of their iterations.
+function upgradeLists(p) {
+  if (p.lists) return p;
+  p.lists = [];
+  for (const v of p.vars) {
+    if (v.values.includes(',')) {
+      v.list = p.lists.push({
+        enabled: true,
+        cross: !!p.nested,
+        values: v.values.replace(/,\s*/g, '\n')
+      });
+      v.values = v.values.split(',')[0].trim()
+    }
+  }
+  while (p.lists.length < 10) p.lists.push({
+    enabled: false,
+    cross: false,
+    values: ''
+  });
+  delete p.nested;
+  return p
+}
+
+function listNumbers(raw, n) {
+  const text = raw.trim();
+  const a = text.split(/[,;\s]+/).map(Number);
+  if (!text || !a.every(Number.isFinite) || /^[,;]|[,;]$|[,;]\s*[,;]/.test(text)) throw Error(
+    'Enter numbers in List ' + n);
+  return a
+}
+
+// Parse numeric equations without executing user-provided JavaScript.
+function equation(text, get) {
+  const tokens = text.match(/(?:\d*\.\d+|\d+\.?\d*)(?:[eE][+-]?\d+)?|\$?[A-Za-z_]\w*|\S/g) || [];
+  let i = 0;
+  const prec = {
+    '+': 1,
+    '-': 1,
+    '*': 2,
+    '/': 2,
+    '^': 3
+  };
+
+  function expr(min = 0) {
+    const t = tokens[i++];
+    let x;
+    if (t === '(') {
+      x = expr();
+      if (tokens[i++] !== ')') throw Error('Missing closing parenthesis')
+    } else if (t === '-' || t === '+') x = (t === '-' ? -1 : 1) * expr(3);
+    else if (t && /^\$?[A-Za-z_]/.test(t)) x = get(t.replace(/^\$/, ''));
+    else if (Number.isFinite(Number(t))) x = Number(t);
+    else throw Error('Invalid equation: ' + text);
+    while (Object.hasOwn(prec, tokens[i]) && prec[tokens[i]] >= min) {
+      const op = tokens[i++],
+        y = expr(prec[op] + (op === '^' ? 0 : 1));
+      x = op === '+' ? x + y : op === '-' ? x - y : op === '*' ? x * y : op === '/' ? x / y : x ** y
+    }
+    return x
+  }
+  const value = expr();
+  if (i !== tokens.length || !Number.isFinite(value)) throw Error('Invalid equation: ' + text);
+  return value
+}
+
+function resolveVariables(source, index) {
+  const p = source.lists ? source : upgradeLists({
+    ...source,
+    vars: source.vars.map(v => ({
+      ...v
+    }))
+  });
+  const groups = [],
+    listValues = [],
+    vars = new Map(),
+    variables = Object.create(null);
+  let split = true,
+    count = 1;
+  p.lists.forEach((l, i) => {
+    if (!l.enabled) return;
+    const vals = listNumbers(l.values, i + 1);
+    if (split) {
+      groups.push({
+        length: vals.length,
+        lists: []
+      });
+      count *= vals.length;
+      if (count > 10000) throw Error('Limit scan to 10,000 iterations')
+    }
+    const g = groups.at(-1);
+    if (g.length !== vals.length) throw Error('Match list lengths in Lists ' + g.lists[0][0] + ' and ' + (
+      i + 1) + ' or use × between them');
+    g.lists.push([i + 1, vals]);
+    split = l.cross
+  });
+  if (!Number.isInteger(index) || index < 0 || index >= count) throw Error('Iteration outside scan list');
+  let cursor = index;
+  for (const group of groups.reverse()) {
+    for (const [n, vals] of group.lists) listValues[n] = vals[cursor % group.length];
+    cursor = Math.floor(cursor / group.length)
+  }
+  for (const v of p.vars) {
+    if (!/^[a-zA-Z_]\w*$/.test(v.name) || vars.has(v.name)) throw Error('Use unique variable names');
+    vars.set(v.name, v);
+    variables[v.name] = undefined
+  }
+  const visiting = new Set();
+
+  function get(k) {
+    if (!vars.has(k)) throw Error('Unknown variable: ' + k);
+    if (variables[k] !== undefined) return variables[k];
+    if (visiting.has(k)) throw Error('Circular equation involving ' + k);
+    visiting.add(k);
+    const v = vars.get(k);
+    if (v.list && listValues[v.list] === undefined) throw Error(k + ' uses disabled List ' + v.list);
+    const x = v.list ? listValues[v.list] : v.formula ? equation(v.values, get) : String(v.values).trim() ?
+      Number(v.values) : NaN;
+    if (!Number.isFinite(x)) throw Error('Invalid value for ' + k);
+    visiting.delete(k);
+    return variables[k] = x
+  }
+  for (const k of vars.keys()) get(k);
+  return {
+    count,
+    variables,
+    listValues
+  }
+}
+
 function compile(p, index = p.iteration) {
   const check = (ok, msg) => {
     if (!ok) throw Error(msg)
   };
   check(p.version === 1 && typeof p.name === 'string' && p.steps.length, 'Invalid sequence');
-  const vars = new Map();
-  let count = 1;
-  for (const v of p.vars) {
-    check(/^[a-zA-Z_]\w*$/.test(v.name) && !vars.has(v.name), 'Use unique variable names');
-    const a = v.values.split(',').map(x => x.trim() ? Number(x) : NaN);
-    check(a.every(Number.isFinite), 'Invalid list for ' + v.name);
-    count = p.nested ? count * a.length : Math.max(count, a.length);
-    check(count <= 10000, 'Limit scan to 10,000 iterations');
-    vars.set(v.name, a)
-  }
-  check(Number.isInteger(index) && index >= 0 && index < count, 'Iteration outside scan list');
-  if (!p.nested)
-    for (const [k, a] of vars) check(a.length === 1 || a.length === count,
-      'Match list lengths or enter one constant for ' + k);
-
-  const variables = Object.create(null);
-  let cursor = index;
-  for (const name of vars.keys()) variables[name] = 0;
-  for (const [k, a] of [...vars].reverse()) {
-    variables[k] = a[cursor % a.length];
-    if (p.nested) cursor = Math.floor(cursor / a.length)
-  }
+  const {
+    count,
+    variables
+  } = resolveVariables(p, index);
 
   function num(x) {
     const s = String(x).trim(),

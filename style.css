@@ -596,12 +596,183 @@ aside h3 {
 .rail textarea {
   text-align: left
 }
-fieldset{border:1px solid #999;margin:10px 0;padding:10px}
-legend{color:#134ca6}
-fieldset .line,.box>.line{justify-content:flex-start;flex-wrap:wrap}
-.vars td:nth-child(2) input{width:100%}
-.vars td:not(:nth-child(2)){width:140px}
-#mode{padding-right:8px}
-#state{max-width:36vw;overflow:auto}
-#tabs button{padding-inline:6px}
-.box pre{white-space:pre-wrap}
+
+fieldset {
+  border: 1px solid #999;
+  margin: 10px 0;
+  padding: 10px
+}
+
+legend {
+  color: #134ca6
+}
+
+fieldset .line,
+.box>.line {
+  justify-content: flex-start;
+  flex-wrap: wrap
+}
+
+.vars td:nth-child(2) input {
+  width: 100%
+}
+
+.vars td:not(:nth-child(2)) {
+  width: 140px
+}
+
+#mode {
+  padding-right: 8px
+}
+
+#state {
+  max-width: 36vw;
+  overflow: auto
+}
+
+#tabs button {
+  padding-inline: 6px
+}
+
+.box pre {
+  white-space: pre-wrap
+}
+
+.parameter.linked {
+  background: #a9b7e1;
+  color: #000;
+  cursor: context-menu
+}
+
+.parameter:hover {
+  border-color: royalblue
+}
+
+dialog.picker {
+  position: fixed;
+  margin: 0;
+  width: 265px;
+  max-height: 90vh;
+  padding: 7px;
+  background: #f0f0f0;
+  box-shadow: 2px 3px 6px #0003
+}
+
+.picker::backdrop {
+  background: transparent
+}
+
+.picker button {
+  margin: 1px 0;
+  padding: 5px 7px
+}
+
+.picker button span {
+  float: right;
+  color: #333
+}
+
+.picker .choices {
+  max-height: 33vh;
+  overflow: auto
+}
+
+.picker .choices button {
+  background: white;
+  border-color: transparent
+}
+
+.picker .choices button:hover,
+.picker .choices button.active {
+  background: #a9b7e1
+}
+
+.picker select {
+  width: 100%;
+  margin-bottom: 4px
+}
+
+.varpage {
+  min-width: 0
+}
+
+.varpage .line {
+  justify-content: flex-start;
+  flex-wrap: wrap
+}
+
+.varpage .line label {
+  width: 110px
+}
+
+.varpage .vars td:nth-child(3) input {
+  width: 100%
+}
+
+.varpage .vars td:nth-child(3) {
+  width: 35%
+}
+
+.varpage .vars td:nth-child(2) {
+  width: 130px
+}
+
+.listrow {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(100px, 1fr));
+  gap: 5px;
+  overflow: auto
+}
+
+.listcol {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: 1fr;
+  padding: 2px;
+  background: #eee
+}
+
+.listcol textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical
+}
+
+.listcol button {
+  padding: 3px
+}
+
+.listhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #ccc
+}
+
+.listhead.on {
+  background: royalblue;
+  color: white
+}
+
+.listhead.bad {
+  background: darkred;
+  color: white
+}
+
+.listhead button {
+  background: none;
+  border: 1px solid transparent;
+  color: inherit
+}
+
+.listhead .chosenList {
+  border: 1px dotted currentColor
+}
+
+.listcol .separator {
+  float: right;
+  width: 31px;
+  font-size: 14px;
+  font-weight: bold;
+  padding: 0
+}

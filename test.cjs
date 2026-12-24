@@ -46,18 +46,79 @@ assert.deepEqual(Array.from({
 ]);
 
 const controls = require('node:vm').runInNewContext(
-  require('fs').readFileSync(__dirname+'/engine.js','utf8')+'\n'+
-  require('fs').readFileSync(__dirname+'/control.js','utf8')+
-  '\nlet p=benchScan();({p,buildQueue,gen,generate})',
-  {document:{querySelector:()=>null},clone:structuredClone}
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') + '\n' +
+  require('fs').readFileSync(__dirname + '/control.js', 'utf8') +
+  '\nlet p=benchScan();({p,buildQueue,gen,generate})', {
+    document: {
+      querySelector: () => null
+    },
+    clone: structuredClone
+  }
 );
-controls.p.randomize=true;
-controls.p.repeats=3;
-const list=controls.buildQueue('list').plans;
-assert.equal(list.length,15);
-for(let j=0;j<15;j+=5){
-  assert.equal(list.slice(j,j+5).map(x=>x.index).sort().join(','),'0,1,2,3,4')
+controls.p.randomize = true;
+controls.p.repeats = 3;
+const list = controls.buildQueue('list').plans;
+assert.equal(list.length, 15);
+for (let j = 0; j < 15; j += 5) {
+  assert.equal(list.slice(j, j + 5).map(x => x.index).sort().join(','), '0,1,2,3,4')
 }
-Object.assign(controls.gen,{kind:'Logarithmic',start:'1',end:'100',points:'3'});
+Object.assign(controls.gen, {
+  kind: 'Logarithmic',
+  start: '1',
+  end: '100',
+  points: '3'
+});
 controls.generate();
-assert.equal(controls.p.vars[0].values,'1, 10, 100');
+assert.equal(controls.p.lists[0].values, '1\n10\n100');
+
+const linked = rfTest();
+linked.lists = [{
+  enabled: true,
+  values: '0.01\n0.02',
+  cross: false
+}, {
+  enabled: true,
+  values: '80,90',
+  cross: true
+}, {
+  enabled: true,
+  values: '0,45,90',
+  cross: false
+}];
+linked.vars = [{
+  name: 'power',
+  list: 1
+}, {
+  name: 'copy',
+  list: 1
+}, {
+  name: 'frequency',
+  list: 2
+}, {
+  name: 'phase',
+  list: 3
+}, {
+  name: 'scaled',
+  formula: true,
+  values: '2 * power + (copy / 2)'
+}];
+const cell = linked.channels[0].cells.test;
+cell.Amplitude = ['$power', '$scaled', 'Linear'];
+cell.MHz = ['$frequency', 100, 'Hold'];
+cell['Phase °'] = ['$phase', 0, 'Hold'];
+assert.equal(compile(linked).count, 6);
+for (let i = 0; i < 6; i++) {
+  const q = compile(linked, i),
+    v = q.frames[0].out[0].values;
+  assert.equal(q.variables.copy, q.variables.power);
+  assert.equal(v.MHz[0], i < 3 ? 80 : 90);
+  assert.equal(v['Phase °'][0], 45 * (i % 3));
+  assert.equal(v.Amplitude[1], i < 3 ? .025 : .05)
+}
+linked.lists[0].enabled = false;
+assert.throws(() => compile(linked), /disabled List 1/);
+linked.lists[0].enabled = true;
+linked.vars[4].values = 'scaled+1';
+assert.throws(() => compile(linked), /Circular/);
+linked.vars[4].values = '1/0';
+assert.throws(() => compile(linked), /Invalid equation/);
