@@ -23,7 +23,7 @@ function slotTitle(cell, c) {
 }
 
 function slotButton(c, s) {
-  return btn('▦ &nbsp;' + esc(slotTitle(c.cells[s.id], c)), () => openRack(c, s), 'slot')
+  return btn('▦ &nbsp;' + (c.cells[s.id].rack ? userLabel(c.cells[s.id].rack.name) : esc(slotTitle(c.cells[s.id], c))), () => openRack(c, s), 'slot')
 }
 
 function openRack(c, s) {
@@ -202,7 +202,7 @@ function openRack(c, s) {
     const scroll = dialog.querySelector('.rackBody')?.scrollTop || 0;
     actions = [];
     inputs = [];
-    const tile = ([id, title, , help]) => button('<b>' + esc(title) + '</b><small>' + esc(help) + '</small>',
+    const tile = ([id, title, , help]) => button('<b>' + (id.startsWith('saved:')?userLabel(title):esc(title)) + '</b><small>' + esc(help) + '</small>',
       () => selectDevice(id), mode === id ? 'chosenDevice' : '');
     dialog.innerHTML = '<div class="rackHeader"><b>Goreblaster &nbsp; / &nbsp; ' + type + '</b><span>' + esc(c
         .name) + ' &nbsp; › &nbsp; ' + esc(s.name) + ' · ' + esc(s.ms) + ' ms</span>' + button('×', () =>
@@ -220,7 +220,8 @@ function openRack(c, s) {
       '<div class="rackFooter"><span id="rackMessage"></span>' + button('Cancel', () => dialog.close()) +
       button('Apply to step', apply, 'blue') + '</div><div id="rackLink" hidden></div>';
     dialog.querySelector('.rackBody').scrollTop = scroll;
-    preview()
+    preview();
+    localize(dialog)
   }
 
   function compileDraft() {
@@ -316,6 +317,8 @@ function openRack(c, s) {
       msg.textContent = c.override ? 'Override active. Preview shows underlying step.' : !s.enabled ?
         'Step disabled. Preview assumes it is enabled.' :
         'Right-click a number to link a variable · iteration ' + p.iteration;
+      localize(msg);
+      localize(out);
       msg.className = ''
     } catch (e) {
       out.innerHTML = '';
@@ -369,7 +372,7 @@ function openRack(c, s) {
     const [o, k] = inputs[el.dataset.field];
     const link = $('rackLink');
     link.hidden = false;
-    link.innerHTML = button('Manual', () => {
+    link.innerHTML = button(tr('Manual'), () => {
       if (String(o[k]).startsWith('$')) o[k] = plan?.variables[o[k].slice(1)] ?? 0
     }) + p.vars.map(v => button(esc(v.name), () => o[k] = '$' + v.name)).join('');
     const b = dialog.getBoundingClientRect();

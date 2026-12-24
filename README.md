@@ -6,6 +6,12 @@ A browser sequence editor for cold-atom experiments, inspired by the BEC edition
 
 Install Python 3.10+ on the computer attached to the experiment. Open **Start.bat** on Windows, **Start.command** on macOS or run `python server.py` from this directory. Keep the terminal open. The server opens http://127.0.0.1:8765 and listens only on loopback. It starts in simulation mode. Opening index.html directly gives a standalone editor without server functions. Use File → Save and Open JSON to move sequences between those two browser origins.
 
+## Interface language and playback
+
+Choose **Language → 简体中文** or **语言 → English** in the top menu. The choice is stored in this browser for this origin. Switching languages keeps the experiment data and driver settings unchanged. Technical logs and some diagnostic messages remain in English.
+
+Playback icons use green for play and resume, cyan for repeat, blue for ordered lists, purple for shuffle, amber for pause and red for stop. A filled button indicates the active simulation mode.
+
 ## Create an arrangement
 
 The editor opens with zero channels and zero timesteps. File → Restore last autosave reopens the previous nonempty draft in this browser. Restore it before editing a new project. Save important sequences to JSON. The MOT and RF examples load only from File.

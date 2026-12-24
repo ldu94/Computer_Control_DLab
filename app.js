@@ -47,7 +47,7 @@ const btn = (name, f, cls = '', disabled = false) =>
 const input = (v, f, title = '') =>
   `<input aria-label="${esc(title)}" value="${esc(v)}" data-change="${hook(f)}">`;
 const sel = (v, items, f) =>
-  `<select data-change="${hook(f)}">${items.map(i=>{let [a,b]=Array.isArray(i)?i:[i,i];return `<option value="${esc(a)}" ${a==v?'selected':''}>${esc(b)}</option>`}).join('')}</select>`;
+  `<select ${items.names?'data-names':''} data-change="${hook(f)}" >${items.map(i=>{let [a,b]=Array.isArray(i)?i:[i,i];return `<option value="${esc(a)}" ${a==v?'selected':''}>${esc(b)}</option>`}).join('')}</select>`;
 const lab = (name, html) => '<label>' + name + html + '</label>',
   line = (...x) => '<div class="line">' + x.join('') + '</div>';
 const edit = (o, k) => Array.isArray(o) && typeof k === 'number' ? parameter(o, k, k ? 'End value' :
@@ -55,7 +55,7 @@ const edit = (o, k) => Array.isArray(o) && typeof k === 'number' ? parameter(o, 
   k === 'ms' ? parameter(o, k, 'Duration (ms)') : k === 'a' || k === 'b' ? parameter(o, k, k === 'a' ?
     'Start offset (µs)' : 'End offset (µs)') : input(o[k], v => o[k] = v, k),
   choose = (o, k, items) => sel(o[k], items, v => o[k] = v);
-const idList = l => l.map(x => [x.id, x.name]),
+const idList = l => Object.assign(l.map(x => [x.id, x.name]),{names:true}),
   table = (h, rows) => '<table><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') +
   '</tr></thead><tbody>' + rows.map(r => '<tr>' + r.map(x => '<td>' + x + '</td>').join('') + '</tr>').join(
     '') + '</tbody></table>';
@@ -207,6 +207,7 @@ $('load').onchange = async e => {
 function menu(title, html) {
   $('modal').innerHTML = '<h2>' + title + '</h2>' + html +
     '<form method="dialog"><button>Close</button></form>';
+  localize($('modal'));
   $('modal').showModal();
   updateTransport()
 }
@@ -238,7 +239,7 @@ function addStep(copy = false, at = si + 1) {
 function delStep() {
   let s = p.steps[si];
   if (p.pulses.some(x => [x.start, x.end].includes(s.id))) throw Error('Reassign pulse anchors first.');
-  if (confirm('Delete ' + s.name + '?')) {
+  if (confirm(language==='en'?'Delete ' + s.name + '?':'删除时间步“'+s.name+'”？')) {
     p.steps.splice(si, 1);
     for (let c of p.channels) delete c.cells[s.id];
     si = Math.min(si, p.steps.length - 1)
@@ -461,7 +462,7 @@ function pickVariable(e, o, k, label) {
     values = resolveVariables(p, p.iteration).variables
   } catch {}
   const manual = linked ? values[raw.slice(1)] ?? '' : raw;
-  const options = p.vars.map(v => btn(esc(v.name) + '<span>' + esc(values[v.name] ?? '?') + ' ' + esc(v
+  const options = p.vars.map(v => btn(userLabel(v.name) + '<span>' + esc(values[v.name] ?? '?') + ' ' + esc(v
       .unit || '') + (v.list ? ' · List ' + v.list : '') + '</span>', () => setParameter(o, k, '$' + v
       .name), raw ===
     '$' + v.name ? 'active' : '')).join('');
@@ -498,12 +499,12 @@ function inspector() {
       'name')) + line(lab('Duration (ms)', edit(s, 'ms')), lab('Group', edit(s, 'group'))) + line(btn(s
       .enabled ? 'Enabled' : 'Disabled', () => s.enabled = !s.enabled), btn('←', () => move(-1)), btn('→',
       () => move(1)), btn('•••', () => stepMenu(si)), lab('Notes', edit(p, 'notes'))) + '<hr>' + (c ? '<h2>' +
-      esc(c.name) + '</h2><p>' + esc(
+      userLabel(c.name) + '</h2><p>' + esc(
         c
         .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + (rackable(c) ? slotButton(c,
         s) : '') + (c.type === 'RWG' || c.cells[s.id].rack ? '' : cellEdit(c, c.cells[s.id])) +
       line(btn('Copy across', () => {
-        if (confirm('Replace all steps on this channel?'))
+        if (confirm(tr('Replace all steps on this channel?')))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
       }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn(rackable(c) ? 'Waveform ↗' :
         'Channels ↗', () => {
@@ -621,7 +622,7 @@ function rfEditor(c, cs) {
     '<div class="rfOverview">' + rfEnvelope(c) + '</div>' +
     table(['Timestep', 'Duration (ms)', 'Waveform slot', 'Output', 'Envelope'], p.steps.map((s, i) => {
       const r = plan?.frames.find(f => f.step === s.id)?.out[ci];
-      return [btn(esc(s.name), () => {
+      return [btn(userLabel(s.name), () => {
           si = i;
           go(0)
         }), edit(s, 'ms'), slotButton(c, s), s.enabled ? rfSummary(r) : 'Disabled',
@@ -648,7 +649,7 @@ function track(c, j) {
     const firstRow = k === first;
     const label = firstRow ? '<div class="trackTitle">' + (multi ? btn(c.folded ? '▸' : '▾', () => c
         .folded = !c.folded, 'fold') : '') +
-      '<small>' + id + '</small><b>' + esc(c.name) + '</b><span>' + c.type +
+      '<small>' + id + '</small><b>' + userLabel(c.name) + '</b><span>' + c.type +
       '</span></div><div class="address">' + esc(c.port) + (c.override ? ' · OVERRIDE' : '') + '</div>' : '';
     const select = () => {
       ci = j;
@@ -770,7 +771,7 @@ function pulses() {
       [1, 'High'],
       [0, 'Low']
     ], v => x.value = +v), plan ? plan.pulses[i].end - plan.pulses[i].start + ' µs' : '—', remove(p
-      .pulses, x)])) + p.pulses.map(x => '<h3>' + esc(x.name) + '</h3>' + trace(p.channels.find(c => c.id ===
+      .pulses, x)])) + p.pulses.map(x => '<h3>' + userLabel(x.name) + '</h3>' + trace(p.channels.find(c => c.id ===
       x.ch), 'TTL', x.start === x.end && +x.a === 0 && +x.b === 0 ? x.start : null, true)).join('')
 }
 
@@ -861,7 +862,7 @@ function channels() {
         go(0)
       }) + btn('Delete', () => {
         if (p.pulses.some(x => x.ch === c.id)) throw Error('Remove attached pulses first');
-        if (confirm('Delete ' + c.name + ' and its sequence data?')) p.channels.splice(i, 1)
+        if (confirm(language==='en'?'Delete ' + c.name + ' and its sequence data?':'删除通道“'+c.name+'”及其序列数据？')) p.channels.splice(i, 1)
       }, 'red')
     ])) : '<p>No channels assigned.</p>') + '</section></div>'
 }
@@ -872,7 +873,7 @@ function overrides() {
     line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview in sequence',
     () =>
       go(0), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
-      c => [esc(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
+      c => [userLabel(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
         .override ? null : blank(c.type, 'Hold'), c.override ? 'blue' : ''), c.override ? cellEdit(c, c
         .override,
         true) : 'Follow sequence']))
@@ -914,7 +915,7 @@ function waves() {
       ' start', key + ' end / peak', 'Parameter', 'Preview'
     ], p.steps.map((s, i) => {
       let v = c.cells[s.id][key];
-      return [btn(esc(s.name), () => {
+      return [btn(userLabel(s.name), () => {
           si = i;
           go(0)
         }), slotButton(c, s), edit(s, 'ms'), ...(c.cells[s.id].rack ? [btn('Edit plug-in', () =>
@@ -946,6 +947,7 @@ function simulate(kind) {
     count: plans.length,
     iteration: plans[0].index
   };
+  activeTransport = {id: currentJob.id, kind};
   displayJob = currentJob.id;
   log('Simulation started');
   timer = setInterval(() => {
@@ -1060,7 +1062,9 @@ function render() {
       'Run Manager', () => go(10)) + btn('Channel manager', () => go(7)) + btn(
       'Pulse editor', () => go(6)) + btn('Event log', () => go(8)))) + btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
-    btn('Save', save);
+    btn('Save', save) + btn(language==='en'?'Language ▾':'语言 ▾',()=>menu('Language / 语言',
+      ['en','zh-CN'].map(code=>btn(code==='en'?'English':'简体中文',()=>setLanguage(code),
+        language===code?'blue':'')).join('')));
   $('tabs').innerHTML = pages.map((x, i) => btn(x + ' (F' + (i + 1) + ')', () => go(i), page === i ?
     'active' : '')).join('');
   let content = [sequence, overrides, waves, waves, waves, variables, pulses, channels, eventPage,
@@ -1088,6 +1092,7 @@ function render() {
     '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + transport();
+  for(const id of ['menu','tabs','main','foot']) localize($(id));
   showStatus()
 }
 document.onkeydown = e => {

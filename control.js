@@ -1,5 +1,6 @@
 'use strict';
 const serverToken = document.querySelector('meta[name=api]')?.content;
+let activeTransport = {};
 let displayJob = null,
   submitting = false;
 let inventory = null,
@@ -324,7 +325,7 @@ async function connect() {
     render();
     return
   }
-  if (!confirm('Confirm FLEX on ' + serialPort +
+  if (!confirm(language==='zh-CN'?'请确认 FLEX 接口为 '+serialPort+'，RWG 卡位于插槽 1 和 3。驱动程序将在执行时打开。使用前请核对机架的所有输出和限制。':'Confirm FLEX on ' + serialPort +
       ' and RWG cards in slots 1 and 3. The driver opens at execution. Verify all rack outputs and limits before use.'
     )) return;
   const result = await api('connect', {
@@ -451,7 +452,8 @@ async function startQueue(kind, hardware) {
       const outputs = data.plans[0].frames[0].out.map(x => x.port + ' ' + JSON.stringify(x.values) + (x
         .tones ? ' · tones ' + JSON.stringify(x.tones) : '')).join(
         '\n');
-      if (!confirm('LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' + serialPort + '\nFirst frame:\n' +
+      if (!confirm(language==='zh-CN'?'硬件输出 · '+data.plans.length+' 次实验 · '+serialPort+'\n首帧：\n'+outputs+
+          '\n确认前请检查整个序列。初始化会影响机架。停止仅取消后续实验。是否继续？':'LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' + serialPort + '\nFirst frame:\n' +
           outputs +
           '\nReview the entire sequence before confirming. Initialization affects the rack. Stop cancels future shots only. Proceed?'
         )) return
@@ -461,6 +463,7 @@ async function startQueue(kind, hardware) {
       key: access,
       hardware
     });
+    activeTransport = {id:currentJob.id,kind};
     displayJob = currentJob.id;
     log('Queued ' + currentJob.id);
     showStatus()
@@ -504,7 +507,8 @@ function updateTransport() {
       id === 'resume' ? !j.busy || !j.pause || j.abort :
       id === 'abort' ? !j.busy || j.abort : !plan || j.busy);
     b.hidden = id === 'pause' && !!j.pause || id === 'resume' && !j.pause;
-    b.classList.toggle('playing', !!j.busy && j.loop && id === 'loop')
+    const active = j.loop ? 'loop' : activeTransport.id===j.id ? activeTransport.kind : null;
+    b.classList.toggle('playing', !!j.busy && !j.pause && !j.abort && id === active)
   }
 }
 
@@ -563,15 +567,16 @@ function showStatus() {
   const j = currentJob;
   $('mode').textContent = !serverToken ? 'Local simulation' : j.busy && j.hardware ? 'LIVE · ' + j.state :
     access ? 'Hardware ready · ' + serialPort : 'Simulation · local server';
+  localize($('mode'));
   if (!j.id || (!j.busy && displayJob !== j.id)) return;
   const text = (j.hardware ? 'Hardware' : 'Simulation') + ' · ' + j.state + ' · ' + j.done + '/' + (j.loop ?
       '∞' : j.count) +
     ' · iteration ' + (j.iteration ?? '—');
-  $('state').textContent = text;
+  $('state').textContent = tr(text);
   $('progress').value = j.loop ? (j.fraction || 0) : (j.done + (j.fraction || 0)) / j.count;
   document.querySelectorAll('[data-step]').forEach(el => el.classList.toggle('now', !!j.busy && p.steps[+el
     .dataset.step]?.id === j.step));
-  if ($('queueStatus')) $('queueStatus').textContent = text + ' · ' + JSON.stringify(j.values || {});
+  if ($('queueStatus')) $('queueStatus').textContent = tr(text) + ' · ' + JSON.stringify(j.values || {});
 }
 
 function initService() {
