@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id),
   uid = () => crypto.randomUUID(),
   clone = structuredClone;
 const pages = ['Sequence', 'Override', 'Analog', 'DDS', 'RWG', 'Traces', 'Variables', 'Pulses', 'Channels',
-  'Event log'
+  'Event log', 'Hardware', 'Run Manager'
 ];
 let p = example(),
   page = 0,
@@ -158,6 +158,8 @@ function menu(title, html) {
 }
 
 function go(i) {
+  if (i === 9 && serverToken) historyPage();
+  if (i === 10 && serverToken && !inventory && !busyScan) scan();
   page = i;
   if ([2, 3, 4].includes(i) && p.channels[ci]?.type !== pages[i]) ci = p.channels.findIndex(c => c.type ===
     pages[i]);
@@ -269,9 +271,10 @@ function inspector() {
   let s = p.steps[si],
     c = p.channels[ci];
   return '<aside><h3>Timestep ' + (si + 1) + ' of ' + p.steps.length + '</h3>' + lab('Name', edit(s,
-    'name')) + line(lab('Duration (ms)', edit(s, 'ms')), lab('Group', edit(s, 'group'))) + line(btn(s
+      'name')) + line(lab('Duration (ms)', edit(s, 'ms')), lab('Group', edit(s, 'group'))) + line(btn(s
       .enabled ? 'Enabled' : 'Disabled', () => s.enabled = !s.enabled), btn('←', () => move(-1)), btn('→',
-    () => move(1)), btn('•••', () => stepMenu(si))) + '<hr>' + (c ? '<h2>' + esc(c.name) + '</h2><p>' + esc(c
+      () => move(1)), btn('•••', () => stepMenu(si))) + '<hr>' + (c ? '<h2>' + esc(c.name) + '</h2><p>' + esc(
+        c
         .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + cellEdit(c, c.cells[s.id]) +
       line(btn('Copy across', () => {
         if (confirm('Replace all steps on this channel?'))
@@ -288,7 +291,7 @@ function sequence() {
       simulate(false)
     }, '', !plan) + line('Iteration', input(p.iteration, v => p.iteration = Number(v))) + btn(
       'Run Current Iteration', () => simulate(false), '', !plan) + btn('Run List (F12)', () => simulate(true),
-      '', !plan) + btn('Stop Simulation', () => log('Simulation stopped')) + lab('Sequence Name:', edit(p,
+      '', !plan) + btn('Stop queue', haltQueue) + lab('Sequence Name:', edit(p,
       'name')) + lab('Sequence Description:',
       `<textarea rows="7" data-change="${hook(v=>p.notes=v)}">${esc(p.notes)}</textarea>`) + btn(
       'Channel Manager', () => go(8)) + btn('Override (F2)', () => go(1)) + btn('Add New Timestep', () =>
@@ -420,7 +423,8 @@ function addChannel(t) {
 }
 
 function channels() {
-  return '<h2>Channel manager</h2><p>Hardware addresses use main:bit, flex:index, rwg:slot:RF or dio:slot:bit. Sample mappings are illustrative. Logical IDs remain stable when names change.</p>' +
+  return btn('Populate from hardware', () => go(10)) +
+    '<h2>Channel manager</h2><p>Hardware addresses use main:bit, flex:index, rwg:slot:RF or dio:slot:bit. Sample mappings are illustrative. Logical IDs remain stable when names change.</p>' +
     line(sel(filter, ['All', ...types], v => filter = v), ...types.map(t => btn('+ ' + t, () => {
       filter = 'All';
       addChannel(t)
@@ -441,7 +445,8 @@ function channels() {
 }
 
 function overrides() {
-  return '<h2>Channel overrides</h2><p>Simulate a constant output across all steps, including TTL pulses. Overrides take priority and are included in exported plans. No device is connected.</p>' +
+  return overrideBar() +
+    '<h2>Channel overrides</h2><p>Simulate a constant output across all steps, including TTL pulses. Overrides take priority and are included in exported plans. Use Test overrides for a separate timed output.</p>' +
     line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview outputs', () =>
       go(5), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
       c => [esc(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
@@ -486,18 +491,8 @@ function traces() {
       .join('')).join('')
 }
 
-function variables() {
-  return '<h2>Variables & scan lists</h2><p>Use $name in numeric fields. Lists advance together by iteration, starting at 0. Specify one value for a constant. Units are descriptive.</p>' +
-    btn('+ Variable', () => p.vars.push({
-      name: 'var' + p.vars.length,
-      values: '0',
-      unit: ''
-    }), 'blue') + table(['Name', 'Comma-separated values', 'Unit', 'Current', ''], p.vars.map(v => [edit(v,
-      'name'), edit(v, 'values'), edit(v, 'unit'), esc(v.values.split(',')[p.iteration] ?? v.values
-      .split(',')[0]), remove(p.vars, v)])) + btn('Reset iteration', () => p.iteration = 0)
-}
-
 function simulate(list) {
+  if (serverToken) return startQueue(list ? "list" : "current", false);
   if (!plan) throw Error(err);
   let jobs = list ? Array.from({
       length: plan.count
@@ -528,10 +523,18 @@ function simulate(list) {
 
 // Keep WinForms tick fonts at 10 pt even when a plot expands to fill its panel.
 const plotSizes = new ResizeObserver(entries => {
-  for (const {target, contentRect: {width, height}} of entries) {
+  for (const {
+      target,
+      contentRect: {
+        width,
+        height
+      }
+    }
+    of entries) {
     if (!width || !height) continue;
     for (const label of target.querySelectorAll('text')) {
-      const x = +label.getAttribute('x'), y = +label.getAttribute('y');
+      const x = +label.getAttribute('x'),
+        y = +label.getAttribute('y');
       label.setAttribute('transform',
         `translate(${x} ${y}) scale(${1020/width} ${198/height}) translate(${-x} ${-y})`);
     }
@@ -570,18 +573,21 @@ function render() {
           enabled: true,
           group: ''
         }]
-      })) + btn('RF0 bench test', () => replace(rfTest())) + btn('Load example', () => replace(example())) +
+      })) + btn('RF0 amplitude scan', () => replace(benchScan())) + btn('RF0 bench test', () => replace(
+        rfTest())) + btn('Load example', () => replace(example())) +
       btn('Open JSON…', () => $('load').click()) + btn('Save sequence JSON', save) + btn(
         'Export Weiyi plan', () => download(plan, 'plan.json'), '', !plan))) + btn('Run ▾', () => menu(
       'Simulate', btn('Run current iteration', () => simulate(false)) + btn('Run list', () => simulate(
-        true)))) + btn('Tools ▾', () => menu('Tools', btn('Channel manager', () => go(8)) + btn(
+        true)))) + btn('Tools ▾', () => menu('Tools', btn('Hardware Manager (F11)', () => go(10)) + btn(
+      'Run Manager', () => go(11)) + btn('Channel manager', () => go(8)) + btn(
       'Pulse editor', () => go(7)) + btn('Event log', () => go(9)))) + btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
     btn('Save', save);
-  $('tabs').innerHTML = pages.map((x, i) => btn(x + (i < 8 ? ' (F' + (i + 1) + ')' : ''), () => go(i),
+  $('tabs').innerHTML = pages.map((x, i) => btn(x + (i < 8 ? ' (F' + (i + 1) + ')' : i === 10 ? ' (F11)' :
+    ''), () => go(i),
     page === i ? 'active' : '')).join('');
-  let content = [sequence, overrides, waves, waves, waves, traces, variables, pulses, channels, () =>
-    '<h2>Event log</h2><pre>' + esc(events.join('\n')) + '</pre>'
+  let content = [sequence, overrides, waves, waves, waves, traces, variables, pulses, channels, eventPage,
+    hardwarePage, runPage
   ][page]();
   $('main').innerHTML = (err ? '<div class="msg">' + esc(err) + '</div>' : '') + (page ?
     '<section class="box" id="box">' + content + '</section>' : content);
@@ -594,15 +600,17 @@ function render() {
       'Check inputs') + '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + btn('Run Current Iteration', () =>
-      simulate(false), 'blue', !plan) + btn('Run list  F12', () => simulate(true), '', !plan) + btn('Stop',
-    () => log('Simulation stopped'), 'red')
+      simulate(false), 'blue', !plan) + btn('Run list  F12', () => simulate(true), '', !plan) + btn('Pause',
+    () => command('pause')) + btn('Resume', () => command('resume')) + btn('Stop', haltQueue, 'red');
+  showStatus()
 }
 document.onkeydown = e => {
   if ($('modal').open) return;
   let k = e.key;
-  if (/^F([1-9]|12)$/.test(k)) {
+  if (/^F([1-9]|11|12)$/.test(k)) {
     e.preventDefault();
     act(() => {
+      if (k === 'F11') return go(10);
       if (k === 'F9') {
         p.iteration = 0;
         plan = compile(p)
@@ -615,4 +623,5 @@ document.onkeydown = e => {
   } else if (k === 'Enter' && e.target.tagName === 'INPUT') e.target.blur()
 };
 log('Local simulation ready');
-render()
+render();
+initService()

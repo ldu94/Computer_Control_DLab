@@ -54,7 +54,10 @@ def translate(plan, limits):
                 mhz = constant(v, "MHz")
                 amp = constant(v, "Amplitude")
                 phase = constant(v, "Phase °")
-                require(0 < mhz == limit["MHz"] and 0 <= amp <= limit["max_amp"] <= 1, port)
+                allowed = limit["MHz"]
+                require(0 < mhz and (mhz in allowed if isinstance(allowed, list) else mhz == allowed)
+                        and 0 <= amp <= limit["max_amp"] <= 1, port)
+                require(lanes.get((slot, ch), mhz) == mhz, "Carrier changes require separate iterations")
                 lanes[slot, ch] = mhz
                 if amp:
                     for i in range(32):

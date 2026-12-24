@@ -89,17 +89,27 @@ function compile(p, index = p.iteration) {
     check(/^[a-zA-Z_]\w*$/.test(v.name) && !vars.has(v.name), 'Use unique variable names');
     const a = v.values.split(',').map(x => x.trim() ? Number(x) : NaN);
     check(a.every(Number.isFinite), 'Invalid list for ' + v.name);
-    count = Math.max(count, a.length);
+    count = p.nested ? count * a.length : Math.max(count, a.length);
+    check(count <= 10000, 'Limit scan to 10,000 iterations');
     vars.set(v.name, a)
   }
   check(Number.isInteger(index) && index >= 0 && index < count, 'Iteration outside scan list');
-  for (const [k, a] of vars) check(a.length === 1 || a.length === count,
-    'Match list lengths or enter one constant for ' + k);
+  if (!p.nested)
+    for (const [k, a] of vars) check(a.length === 1 || a.length === count,
+      'Match list lengths or enter one constant for ' + k);
+
+  const variables = Object.create(null);
+  let cursor = index;
+  for (const name of vars.keys()) variables[name] = 0;
+  for (const [k, a] of [...vars].reverse()) {
+    variables[k] = a[cursor % a.length];
+    if (p.nested) cursor = Math.floor(cursor / a.length)
+  }
 
   function num(x) {
     const s = String(x).trim(),
-      v = s.startsWith('$') ? vars.get(s.slice(1)) : null,
-      n = v ? v[index % v.length] : s ? Number(s) : NaN;
+      v = s.startsWith('$') ? variables[s.slice(1)] : null,
+      n = v != null ? v : s ? Number(s) : NaN;
     check(Number.isFinite(n), 'Invalid number or variable: ' + s);
     return n
   }
@@ -138,7 +148,7 @@ function compile(p, index = p.iteration) {
     check(start >= 0 && end <= total && end > start && [0, 1].includes(x.value),
       'Pulse outside sequence or inverted: ' + x.name);
     check(!pulses.some(y => y.ch === x.ch && y.start < end && start < y.end), 'Overlapping pulses: ' + x
-    .name);
+      .name);
     pulses.push({
       ...x,
       start,
@@ -193,6 +203,7 @@ function compile(p, index = p.iteration) {
   });
   return {
     name: p.name,
+    variables,
     index,
     count,
     total,

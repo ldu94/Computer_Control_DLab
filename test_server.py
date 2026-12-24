@@ -1,0 +1,85 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+
+import server
+from weiyi import translate
+
+
+def shot():
+    return dict(index=0, variables={}, total=100000, frames=[
+        dict(start=0, end=100000, out=[dict(type="RWG", port="rwg:1:0", override=False,
+            values={"MHz": [100,100,"Hold"], "Amplitude": [.05,.05,"Hold"], "Phase °": [0,0,"Hold"]})])])
+
+
+class ServiceTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.limits = {"rwg:1:0":{"MHz":[99,100],"max_amp":.05}}
+        (self.root/"limits.json").write_text(json.dumps(self.limits))
+        context = patch.multiple(server, LOG=self.root/"runs", ROOT=self.root,
+                                 live=False, session=None, job={"busy":False})
+        context.start()
+        self.addCleanup(context.stop)
+        self.data = dict(sequence=dict(name="test"),plans=[shot(),shot()])
+
+    def wait(self):
+        for _ in range(300):
+            status = server.api("status", {})
+            if not status["busy"]:
+                return status
+            time.sleep(.01)
+        self.fail("Queue did not stop")
+
+    def test_simulation(self):
+        server.api("run", self.data)
+        server.api("pause", {})
+        time.sleep(.14)
+        self.assertEqual(server.job["done"],0)
+        server.api("resume", {})
+        status = self.wait()
+        self.assertEqual(status["done"],2)
+        log = server.api("details", status)
+        self.assertEqual(log["events"][-1]["event"], "Completed")
+        self.assertEqual(log["snapshot"]["order"], [0,0])
+
+    def test_abort(self):
+        server.api("run",self.data)
+        server.api("abort",{})
+        self.assertEqual(self.wait()["state"],"Aborted")
+
+    def test_block_live(self):
+        with self.assertRaises(ValueError):
+            server.api("run",dict(self.data,hardware=True))
+
+    def test_rf(self):
+        lanes,stages = translate(shot(),self.limits)
+        self.assertEqual(lanes,{(1,0):100})
+        self.assertEqual(len(stages),3)
+        self.assertEqual(stages[1][-1][3]["sbg"],{})
+        self.assertEqual(sum(bool(x[1]) for x in stages[1][-1][1]["sbg"].values()),1)
+
+    @patch("server.subprocess.run")
+    def test_preflight_all(self, launch):
+        server.live=True
+        server.session=dict(serial="fake",key="test",limits=self.limits)
+        self.data.update(hardware=True,key="test")
+        row=self.data["plans"][1]["frames"][0]["out"][0]
+        row["port"]="rwg:1:1"
+        with self.assertRaises(ValueError):
+            server.api("run",self.data)
+        launch.assert_not_called()
+        row["port"]="rwg:1:0"
+        server.api("run",self.data)
+        self.assertEqual(self.wait()["done"],2)
+        self.assertEqual(launch.call_count,2)
+        self.assertIsNone(server.session)
+
+
+if __name__ == "__main__":
+    unittest.main()

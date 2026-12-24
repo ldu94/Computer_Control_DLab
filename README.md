@@ -2,15 +2,36 @@
 
 A browser sequence editor for cold-atom experiments, inspired by the BEC edition of Cicero Word Generator. This is an independent implementation. No original Windows binaries, lab settings, or proprietary drivers are included.
 
-Open **index.html** in a desktop browser. No installation or internet connection required. Use 100% zoom for the WinForms layout. Microsoft Sans Serif is used when installed, with Tahoma and Arial as fallbacks.
+## Start the web app
+
+Install Python 3.10+ on the computer attached to the experiment. Open **Start.bat** on Windows, **Start.command** on macOS or run `python server.py` from this directory. Keep the terminal open. The server opens http://127.0.0.1:8765 and listens only on loopback. It starts in simulation mode. Opening index.html directly gives a standalone editor without server functions. Use File → Save and Open JSON to move sequences between those two browser origins.
+
+**Try a scan** — File → RF0 amplitude scan → Variables (F7) → Run Manager → Check list offline → Simulate list. The five one-second shots request 100 MHz at amplitudes 0.01 through 0.05. Event log lists saved runs. Select a run to download its log or restore its sequence.
+
+- **Hardware (F11)** scans at startup and on demand. Serial enumeration uses pyserial when available. USB inventory uses Windows PowerShell, macOS ioreg or Linux sysfs. These identify computer interfaces only. Main USB selection belongs to wys.intf_usb. The serial selector configures FLEX.
+- The server lists configured addresses separately from detected channels. **Add approved channels** populates unused addresses from limits.json. **Add detected channels** requires a local vendor probe. No protocol for querying the Weiyi backplane was available in the sample. A trusted, read-only rack_probe.py beside server.py can print a JSON array such as `[{"slot":1,"model":"RWG","firmware":"1.0","ports":["rwg:1:0"]}]`. The optional probe runs when scanning, including at startup. Install only a vetted script. With a probe present, both configured RWG slots must match for live access.
+- **Variables** supports typed lists and linear/logarithmic generation. Select Advance together for paired values or Nested for the Cartesian product with the last variable changing fastest. Constants can appear in either mode. The first 100 iterations are previewed. Select an iteration by its number.
+- **Run Manager** sets repeat count, random order within each repeat, and delay between shots. Each submitted queue is an immutable snapshot, limited to 10,000 shots and 32 MiB. Browser edits after submission affect future queues. Pause, Resume and Abort work across reloads. Closing a browser does not stop a run. Reloading the page requires reconnecting for a new live queue.
+- **Event log** shows the latest 100 local runs. The runs directory stores sequence snapshots, UTC timestamps, actual order, per-shot variable values and outcomes. Hardware runs add the limits, plans and driver output. These files stay local and are excluded from Git. Manage disk space on the control computer.
+
+## Hardware setup
+
+1. Use the Python environment with the lab's wys.py and working vendor drivers. Review the full rack wiring, including lines outside the experiment.
+2. Create a local **limits.json** using limits.example.json as a template. Only approve connected, tested ports. No file is installed automatically. MHz may be one approved number or a list of allowed frequencies across shots. The carrier is fixed within each shot. The example is for a single RF output. The translator rejects unmapped ports even when their amplitudes are zero.
+3. In simulation, **Check list offline** translates the scan against limits.json or the example when there is no local profile. This does not open hardware or prove electrical operation.
+4. Close the simulation server with Ctrl+C when idle. Open **Hardware.bat** or use `python server.py --live`. F11 → select FLEX → Connect for next run. This checks the configuration and driver availability. Actual driver access occurs at shot execution. A live queue expires the connection at the end.
+5. Use explicit hardware buttons in Run Manager or **Test overrides on hardware** in F2. Review the confirmation before proceeding. Live checks always require limits.json and validate all shots before the first execution. Each shot runs the adapter in a fresh process. Startup, initialization and USB transfer add latency. Inter-shot timing is not deterministic.
+6. **Pause and abort only affect future hardware shots.** A driver hang or disconnection can leave outputs unknown. Verify physical idle states independently. Never use this software as an interlock or a hardware emergency stop.
+
+ Use 100% zoom for the WinForms layout. Microsoft Sans Serif is used when installed, with Tahoma and Arial as fallbacks.
 
 ## Editing
 
 - F1 opens the sequence. Click a digital cell to toggle its base state. Click a trace to edit its cell below the grid. Right-click a timestep heading to insert, duplicate, move or delete. Columns have equal width. The Traces view uses elapsed time.
 - Channels manages hardware addresses, logical names, descriptions and digital colors. The default high state is royal blue. An asterisk marks an override.
 - F2 forces simulated values. F3–F5 edit analog, DDS and RWG waveforms. Choose Hold, Linear or Smooth (cubic smoothstep). Frequency is in MHz, phase in degrees and amplitude is normalized. F6 previews all traces.
-- F7 defines constants and zipped scan lists. Enter $tof in a numeric field to use the current value of tof. F8 sets pulse edges relative to timestep start and end. Offsets are signed microseconds. A camera pulse with -100 and 50 starts 100 µs before imaging and ends 50 µs after. Overlaps on one channel are rejected. Overrides take precedence over pulses.
-- F9 simulates iteration 0. Run List simulates every zipped iteration. Use the buttons when the browser reserves a key. Simulation timing is approximate and never drives hardware.
+- F7 defines constants and scan lists. Enter $tof in a numeric field to use the current value of tof. F8 sets pulse edges relative to timestep start and end. Offsets are signed microseconds. A camera pulse with -100 and 50 starts 100 µs before imaging and ends 50 µs after. Overlaps on one channel are rejected. Overrides take precedence over pulses.
+- F9 simulates iteration 0. Run List simulates every iteration. Use the buttons when the browser reserves a key. Simulation timing is approximate and never drives hardware.
 - File saves and loads sequence JSON, including overrides. Keep downloaded backups. Browser storage is local and may be cleared. Legacy binary sequence files are unsupported.
 
 ## Weiyi bench adapter
@@ -21,15 +42,16 @@ The full MOT example is for simulation. File → RF0 bench test creates a separa
 python weiyi.py plan.json limits.example.json
 ```
 
-The example allows only slot 1 RF0 at 100 MHz up to 0.05 normalized amplitude. These numbers are illustrative, not calibrated power limits. Each active port uses one generator and explicitly zeros its other 31. The adapter inserts 500 µs idle stages and only accepts contiguous frames of 500 µs to 8 s, at most 20 s total. These are software restrictions. Fixed carrier RWG holds, main TTL, RWG DIO and FLEX 0/8 holds are supported by the translator. Limits are keyed by port, e.g. main:0 or dio:1:0 with boolean true, flex:8 with a two-number voltage range including zero. DDS, serial, GPIB, ramps and overrides remain simulation-only and are rejected by the translator.
+The example allows only slot 1 RF0 at 100 MHz up to 0.05 normalized amplitude. These numbers are illustrative, not calibrated power limits. Each active port uses one generator and explicitly zeros its other 31. The adapter inserts 500 µs idle stages and only accepts contiguous frames of 500 µs to 8 s, at most 20 s total. These are software restrictions. Fixed carrier RWG holds, main TTL, RWG DIO and FLEX 0/8 holds are supported by the translator. Limits are keyed by port, e.g. main:0 or dio:1:0 with boolean true, flex:8 with a two-number voltage range including zero. DDS, serial, GPIB and ramps remain simulation-only. Ordinary plans containing overrides are rejected. The separate timed override button creates a bounded plan for only the forced channels.
 
-Hardware mode is experimental and unverified. It requires a compatible lab wys.py, oasm.weiyi, the vendor interfaces, a two-card rack in slots 1 and 3, and exclusive access. Only the explicit --execute flag requests hardware output. The serial default is COM6, configurable via --serial. Initialization may affect the entire rack. Unlisted TTL and DIO bits are driven low by the mask and listed analog channels return to zero. Verify wiring, termination, allowed power and safe states independently before execution. The browser Stop button cannot interrupt hardware. Never rely on software for emergency shutdown.
+Hardware mode is experimental and unverified. It requires a compatible lab wys.py, oasm.weiyi, the vendor interfaces, a two-card rack in slots 1 and 3, and exclusive access. For direct CLI use, only the explicit --execute flag requests hardware output. The serial default is COM6, configurable via --serial. Initialization may affect the entire rack. Unlisted TTL and DIO bits are driven low by the mask and listed analog channels return to zero. Verify wiring, termination, allowed power and safe states independently before execution. The browser Stop button cannot interrupt hardware. Never rely on software for emergency shutdown.
 
 ## Tests
 
 Run the JS checks and pass the generated bench plan to the offline adapter.
 
 ```sh
+python -m unittest test_server
 node test.cjs > plan.json
 python weiyi.py plan.json limits.example.json
 ```
