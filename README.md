@@ -49,6 +49,12 @@ In Multi-tone synth the first row sets the carrier in MHz. Each additional row s
 
 **RWG → Sine wave** and single-tone **Hold** offer two choices. **Sequence start** (default) uses `A sin(2π f t + φ)`. Matching frequency and phase preserve continuity across adjacent sine steps. **Timestep start** uses `A sin(2π f (t − t₀) + φ)` and can intentionally jump. The compiler subtracts the cycles elapsed at the rounded carrier frequency from the programmed phase offset once per step, including steps split by TTL edges. Hardware timing relative to sequence zero requires independent verification. Changing the reference in the rack changes the plan. The alternative restart simulation in Time zoom only changes that preview.
 
+### Timestep duration units
+
+Choose **s**, **ms** or **µs** next to a duration in the sequence header, inspector or waveform editor. Each step remembers its own selection. Switching units preserves the duration. For example, 0.25 ms becomes 250 µs. New and older steps default to ms. The ruler still gives absolute start times in ms. Sequence timing is rounded to whole microseconds and hardware limits still apply.
+
+Right-click the value to link a variable. A new duration link uses the variable’s time unit (s, ms, us or µs) if specified, otherwise the selected step unit. The link remembers that source unit. Changing display units or editing the variable label later leaves the timing unchanged. Hover over the linked field for the converted value. Existing links default to ms.
+
 ### Time cursor and timestep output
 
 Drag the narrow tick strip under the duration fields to scrub the yellow cursor. The numbered header above still moves entire timesteps. The bottom slider covers the full sequence in elapsed time, while the grid uses equal column widths. Enter absolute microseconds for fine positioning. The transport clock reads HH:MM:SS:ms:µs:ns. Enter 0.002 µs for 2 ns. This changes cursor precision only. The counter shows the running list position (or selected position while idle) starting at 1, divided by the list length. List indices in the editor and run data start at 0. Repeat passes count separately in transport progress. **Channel values** opens a movable window with simulated TTL states, analog levels, DDS settings and the signed instantaneous RWG sample summed over all tones for the selected iteration. **Follow simulation** follows reported progress for that iteration. These are calculated values, not hardware measurements.
@@ -116,7 +122,7 @@ Pulse fields specify start and peak. The next step inherits the start value. Rig
 4. Each enabled list contributes to the scan. A comma joins lists of equal length. A × after a list starts a new nested group at the next enabled list. For example, lengths 2, 2 and 3 with a comma after List 1 and × after List 2 produce six iterations. The last group varies fastest. Shuffle changes one column's order. Use Run Manager randomization to preserve paired rows.
 5. **Lock Lists** validates variable sources and protects list and variable edits. Preview an iteration by clicking its number, then simulate the list in Run Manager. Locking is optional. Save JSON to keep all assignments.
 
-Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example: define detuning from List 1 and set an equation variable called frequency to 80 + detuning. Link frequency to the MHz field. Units are descriptive and there is no automatic conversion. Renaming a variable updates links and equations. A linked variable cannot be deleted. Older web sequences with inline lists are migrated on load.
+Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example: define detuning from List 1 and set an equation variable called frequency to 80 + detuning. Link frequency to the MHz field. Units are descriptive except when creating a timestep duration link. Renaming a variable updates links and equations. A linked variable cannot be deleted. Older web sequences with inline lists are migrated on load.
 
 ## Hardware setup
 

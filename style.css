@@ -2025,3 +2025,11 @@ aside .line label {
 #runLog td:last-child {white-space:normal; overflow-wrap:anywhere; min-width:105px}
 #runLog tbody tr:first-child {background:#244152; color:#c5edff}
 @media(max-width:1280px){.timeBar {flex-wrap:wrap}}
+
+.durationField {display:inline-flex; align-items:center; min-width:0; gap:2px; vertical-align:middle}
+.durationField input.parameter {min-width:0; width:80px}
+.durationField select[aria-label] {width:46px; min-width:0; padding:0 2px; height:22px; flex:none; color:#a7d8fa}
+.timeline .column .durationField {flex:1}
+.timeline .column .durationField select {width:39px; font-size:11px; padding:0; background-color:#252a33}
+.timeline .column .durationField input {padding-inline:2px}
+.timeline .column .enableDot {padding-inline:1px}

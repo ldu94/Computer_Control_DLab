@@ -52,7 +52,7 @@ const lab = (name, html) => '<label>' + name + html + '</label>',
   line = (...x) => '<div class="line">' + x.join('') + '</div>';
 const edit = (o, k) => Array.isArray(o) && typeof k === 'number' ? parameter(o, k, k ? 'End value' :
     'Start value') :
-  k === 'ms' ? parameter(o, k, 'Duration (ms)') : k === 'a' || k === 'b' ? parameter(o, k, k === 'a' ?
+  k === 'ms' ? durationField(o) : k === 'a' || k === 'b' ? parameter(o, k, k === 'a' ?
     'Start offset (µs)' : 'End offset (µs)') : input(o[k], v => o[k] = v, k),
   choose = (o, k, items) => sel(o[k], items, v => o[k] = v);
 const idList = l => Object.assign(l.map(x => [x.id, x.name]), {
@@ -908,7 +908,26 @@ function refreshInheritance() {
   }
 }
 
+function durationField(step) {
+  const unit = durationUnit(step);
+  const options = durationUnits.map(u => '<option value="' + u + '" ' + (u === unit ? 'selected' : '') + '>' +
+    unitLabel(u) + '</option>').join('');
+  return '<span class="durationField">' + parameter(step, 'ms', tr('Duration') + ' (' + unitLabel(unit) +
+    ')') +
+    '<select aria-label="' + tr('Duration unit') + '" data-change="' + hook(u => step.durationUnit = u) +
+    '">' + options + '</select></span>'
+}
+
 function setParameter(o, k, value) {
+  if (k === 'ms') {
+    if (String(value).startsWith('$')) {
+      const source = p.vars.find(v => v.name === value.slice(1))?.unit?.trim().replace(/[µμ]/g, 'u');
+      o.durationSource = durationUnits.includes(source) ? source : durationUnit(o)
+    } else {
+      delete o.durationSource;
+      value = convertDuration(value, durationUnit(o), 'ms')
+    }
+  }
   if (k === 0 && inherited.has(o)) {
     if (value === '') {
       if (!hasEnd(o[2])) o.splice(0, o.length, null, null, 'Continue');
@@ -955,10 +974,12 @@ function curveFields(v, k) {
 
 function parameter(o, k, label) {
   const auto = k === 0 && inheritedStart(o);
-  const value = auto ? '' : String(o[k]).trim(),
+  const value = auto ? '' : String(k === 'ms' ? durationDisplay(o) : o[k]).trim(),
     linked = value.startsWith('$'),
     name = value.slice(1);
-  const resolved = plan?.variables[name];
+  let resolved = plan?.variables[name];
+  if (k === 'ms' && linked && resolved != null) resolved = durationDisplay(o, resolved) + ' ' + unitLabel(
+    durationUnit(o));
   const hint = (auto ? 'Continue from the previous endpoint. Type to override. ' : linked ? name + ' = ' + (
     resolved ?? 'unresolved') + ' · ' : '') + 'Right-click to select a variable';
   const placeholder = auto ? '↳ ' + (Number.isFinite(startValue(o)) ? +startValue(o).toPrecision(7) : '—') :
@@ -1009,7 +1030,8 @@ function pickVariable(e, o, k, label) {
   try {
     values = resolveVariables(p, p.iteration).variables
   } catch {}
-  const manual = linked ? values[raw.slice(1)] ?? '' : raw;
+  const current = linked ? values[raw.slice(1)] ?? '' : raw;
+  const manual = k === 'ms' ? durationDisplay(o, current) : current;
   const options = p.vars.map(v => btn(userLabel(v.name) + '<span>' + esc(values[v.name] ?? '?') + ' ' + esc(v
       .unit || '') + (v.list ? ' · List ' + v.list : '') + '</span>', () => setParameter(o, k, '$' + v
       .name), raw ===
@@ -1047,7 +1069,7 @@ function inspector() {
   let s = p.steps[si],
     c = p.channels[ci];
   return '<aside><h3>Timestep ' + (si + 1) + ' of ' + p.steps.length + '</h3>' + lab('Name', edit(s,
-      'name')) + line(lab('Duration (ms)', edit(s, 'ms')), lab('Group', edit(s, 'group'))) + line(btn(s
+      'name')) + line(lab(tr('Duration'), edit(s, 'ms')), lab('Group', edit(s, 'group'))) + line(btn(s
       .enabled ? 'Enabled' : 'Disabled', () => s.enabled = !s.enabled), btn('←', () => move(-1)), btn('→',
       () => move(1)), btn('•••', () => stepMenu(si)), lab('Notes', edit(p, 'notes'))) + '<hr>' + (c ? '<h2>' +
       userLabel(c.name) + '</h2><p>' + esc(
@@ -1174,7 +1196,7 @@ function rfEditor(c, cs) {
       btn('Override', () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active' : '') +
     ' · Shaded limits show the RF envelope, using summed amplitudes for multiple tones. Open a slot for RF detail.</p>' +
     '<div class="rfOverview">' + rfEnvelope(c) + '</div>' +
-    table(['Timestep', 'Duration (ms)', 'Waveform slot', 'Output', 'Envelope'], p.steps.map((s, i) => {
+    table(['Timestep', tr('Duration'), 'Waveform slot', 'Output', 'Envelope'], p.steps.map((s, i) => {
       const r = plan?.frames.find(f => f.step === s.id)?.out[ci];
       return [btn(userLabel(s.name), () => {
           si = i;
@@ -1312,7 +1334,7 @@ function sequence() {
   for (const [i, s] of p.steps.entries()) {
     const timing = plan?.steps.find(q => q.id === s.id);
     heads +=
-      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" draggable="true" title="Drag to insert between steps" data-click="${hook(()=>si=i)}"><b>⠿ ${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${parameter(s,'ms','Duration (ms)')} ms ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div><div class="timeRail ${timing?'enabled':''}" data-id="${esc(s.id)}" title="Drag to inspect time"></div></th>`
+      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" draggable="true" title="Drag to insert between steps" data-click="${hook(()=>si=i)}"><b>⠿ ${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${edit(s,'ms')} ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div><div class="timeRail ${timing?'enabled':''}" data-id="${esc(s.id)}" title="Drag to inspect time"></div></th>`
   }
   let html = toolbar + '<div id="matrix" class="arrange"><table class="timeline" style="width:' + (224 + n *
       zoom + 58) + 'px"><colgroup><col style="width:224px">' + p.steps.map(() => '<col style="width:' + zoom +
@@ -1515,7 +1537,7 @@ function waves() {
       ' · Right-click a number to link a variable. Time axis follows timestep durations.') +
     '</p><p>↳ follows the previous enabled endpoint. Type a value to override. Clear a start field to follow again. Pulses return to their start value.</p>' +
     (t === 'DDS' ? '<p>' + tr(ddsHint) + '</p>' : '') + envelopeStack(c, fs) + table(['Timestep', 'Slot',
-      'Duration (ms)', 'Shape', key +
+      tr('Duration'), 'Shape', key +
       ' start', key + ' end / peak', 'Parameter', 'Preview'
     ], p.steps.map((s, i) => {
       let v = c.cells[s.id][key];

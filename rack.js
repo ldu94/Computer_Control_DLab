@@ -55,7 +55,7 @@ function openRack(c, s) {
   const catalog = devices.filter(d => d[2] === type);
   let draft = clone(original),
     mode = rf ? rwgMode(draft) : draft.rack?.kind || (!digital && keys.every(k => draft[k][2] ===
-      'Continue') ? 'continue' :
+        'Continue') ? 'continue' :
       digital || keys.every(k => draft[k][2] === 'Hold') ? 'hold' : rf ? 'legacy' : catalog[0][0]);
   if (!rf && !draft.rack && !['hold', 'continue', 'legacy'].includes(mode)) draft.rack = {
     kind: mode,
@@ -200,7 +200,7 @@ function openRack(c, s) {
         'Legacy inheritance keeps the previous RF settings. Select Off or a waveform to replace it.') +
       '</p>';
     if (mode === 'continue') return type === 'DDS' ? '' : '<p>' + tr('Inherit the previous endpoint') +
-    '</p>';
+      '</p>';
     if (mode === 'pre') {
       const r = draft.rack;
       const choose = (label, key, items) => '<label>' + tr(label) + '<select data-do="' +
@@ -251,7 +251,7 @@ function openRack(c, s) {
         '<p class="' + (local ? 'ttlNotice' : '') + '">' + tr(local ?
           'Phase is set at this timestep’s first sample. This can cause a phase jump.' :
           'Phase is specified at sequence time zero. Equal frequency and phase give a continuous sine across steps.'
-          ) + '</p>' + row(number(draft.MHz, 0, 'Frequency MHz'),
+        ) + '</p>' + row(number(draft.MHz, 0, 'Frequency MHz'),
           number(draft.Amplitude, 0, 'Amplitude FS'), number(draft['Phase °'], 0, 'Phase °'));
     }
     if (mode === 'hold') return row(...keys.map(k => number(draft[k], 0, laneNames[k] + ' · ' + units[k])));
@@ -289,8 +289,12 @@ function openRack(c, s) {
     const tile = ([id, title, , help]) => button('<b>' + (id.startsWith('saved:') ? userLabel(title) : esc(
         title)) + '</b><small>' + esc(help) + '</small>',
       () => selectDevice(id), mode === id ? 'chosenDevice' : '');
+    const rawDuration = String(s.ms).trim();
+    const duration = durationDisplay(s, rawDuration.startsWith('$') ? plan?.variables[rawDuration.slice(1)] :
+      s.ms);
     dialog.innerHTML = '<div class="rackHeader"><b>Goreblaster &nbsp; / &nbsp; ' + type + '</b><span>' + esc(c
-        .name) + ' &nbsp; › &nbsp; ' + esc(s.name) + ' · ' + esc(s.ms) + ' ms</span>' + button('×', () =>
+        .name) + ' &nbsp; › &nbsp; ' + esc(s.name) + ' · ' + esc(duration) + ' ' + unitLabel(durationUnit(
+      s)) + '</span>' + button('×', () =>
         dialog.close()) + '</div>' +
       '<div class="rackMain"><div class="deviceList"><h3>Step output</h3>' + (rf ? tile(['off', 'Off', type,
         'Mute RF'

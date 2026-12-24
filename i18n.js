@@ -86,6 +86,8 @@ Resume|继续
 Stop|停止
 Simulation playback|仿真播放
 Name|名称
+Duration|时长
+Duration unit|时长单位
 Duration (ms)|时长 (ms)
 Group|分组
 Enabled|已启用

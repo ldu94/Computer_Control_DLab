@@ -5,6 +5,24 @@ const {
   rfTest
 } = require('node:vm').runInNewContext(require('fs').readFileSync(__dirname + '/engine.js', 'utf8') +
   ';({example,compile,rfTest})');
+const {
+  convertDuration,
+  durationDisplay
+} = require('node:vm').runInNewContext(
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') + ';({convertDuration,durationDisplay})');
+assert.equal(convertDuration('1.001', 'ms', 'us'), 1001);
+assert.equal(convertDuration('2.5e-4', 's', 'ms'), .25);
+const mixed = example();
+for (const u of ['s', 'us', 'ms']) {
+  mixed.steps.forEach(s => s.durationUnit = u);
+  assert.equal(compile(mixed).total, 541700);
+  assert.equal(compile(mixed, 3).total, 553700)
+}
+mixed.steps[5].durationSource = 'us';
+mixed.steps[5].durationUnit = 's';
+assert.equal(durationDisplay(mixed.steps[5], 4), .000004);
+assert.equal(compile(mixed).steps[5].us, 4);
+assert.equal(compile(mixed, 3).steps[5].us, 16);
 const p = example(),
   q = compile(p);
 assert.equal(q.total, 541700);

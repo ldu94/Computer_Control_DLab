@@ -293,6 +293,34 @@ function resolveTriggers(p, steps, pulses, num, check, review) {
   return triggers
 }
 
+// Manual steps remain stored in ms. A variable link remembers its source
+// unit independently of the editor's display unit.
+const durationUnits = ['s', 'ms', 'us'];
+
+function durationUnit(step) {
+  return durationUnits.includes(step.durationUnit) ? step.durationUnit : 'ms'
+}
+
+function unitLabel(unit) {
+  return unit === 'us' ? 'µs' : unit
+}
+
+function convertDuration(value, from, to) {
+  if (!durationUnits.includes(from) || !durationUnits.includes(to)) throw Error('Invalid duration unit');
+  if (from === to || String(value).trim() === '' || !Number.isFinite(Number(value))) return value;
+  // Shift decimal exponents so 1.001 ms displays as exactly 1001 µs.
+  const [mantissa, exponent = 0] = String(Number(value)).split('e');
+  return Number(mantissa + 'e' + (+exponent + 3 * (durationUnits.indexOf(to) - durationUnits.indexOf(from))))
+}
+
+function durationSource(step) {
+  return String(step.ms).trim().startsWith('$') ? step.durationSource ?? 'ms' : 'ms'
+}
+
+function durationDisplay(step, raw = step.ms) {
+  return convertDuration(raw, durationSource(step), durationUnit(step))
+}
+
 function compile(p, index = p.iteration, review = false) {
   const check = (ok, msg) => {
     if (!ok) throw Error(msg)
@@ -312,7 +340,7 @@ function compile(p, index = p.iteration, review = false) {
   }
   let total = 0;
   const steps = p.steps.filter(s => s.enabled).map(s => {
-    let us = Math.round(num(s.ms) * 1000);
+    const us = Math.round(convertDuration(num(s.ms), durationSource(s), 'us'));
     check(us > 0 && Number.isSafeInteger(total + us), 'Invalid duration in ' + s.name);
     let start = total;
     total += us;
@@ -668,7 +696,8 @@ function rwgSample(plan, j, step, t) {
   if (!samplesByPlan.has(plan)) samplesByPlan.set(plan, new Map());
   const channels = samplesByPlan.get(plan);
   if (!channels.has(j)) channels.set(j, new Map(timeSegments(plan, j, true, true).map(seg => [seg.step,
-    seg])));
+    seg
+  ])));
   return channels.get(j).get(step).value(t)
 }
 
