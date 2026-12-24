@@ -406,3 +406,52 @@ assert.equal(toneHold.frames[0].out[0].tones.length, 2);
 assert.equal(inspectTime(timeline, 536400).out[5].values.TTL, 1);
 assert.equal(inspectTime(timeline, 536400, true).out[5].values.TTL, 0);
 assert.equal(compile(endpointSequence(original, falling, 's0', 100)).frames[0].out[0].values.TTL, 1);
+
+const {
+  voltageReadout,
+  expectedPulse
+} = require('node:vm').runInNewContext(
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') + ';({voltageReadout,expectedPulse})');
+const estimated = expectedPulse(falling, falling.triggers[0], 0);
+assert.equal(estimated.level, 0);
+assert.equal(estimated.start, 500000);
+assert.equal(estimated.end, 500050);
+assert.equal(expectedPulse(falling, {
+  ...falling.triggers[0],
+  skipped: true
+}, 0), null);
+assert.equal(voltageReadout({
+  type: 'Analog'
+}, {
+  values: {
+    V: -3.5
+  }
+})[0], -3.5);
+assert.equal(voltageReadout({
+  type: 'DDS'
+}, {
+  values: {
+    Amplitude: .5
+  }
+}), null);
+assert.equal(voltageReadout({
+  type: 'DDS',
+  voltage: {
+    fullScale: 2
+  }
+}, {
+  values: {
+    Amplitude: .5
+  }
+})[0], 1);
+assert.equal(voltageReadout({
+  type: 'RWG',
+  voltage: {
+    fullScale: 2
+  }
+}, {
+  tones: [
+    [0, .1, 0],
+    [1, .2, 0]
+  ]
+}).join(','), '0.2,0.4');

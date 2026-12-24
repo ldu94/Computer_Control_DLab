@@ -1896,10 +1896,23 @@ aside .line label {
 .timeline .ttlCell svg { z-index:1; color:#bde9ff; pointer-events:none; overflow:visible }
 .timeline .ttlCell svg path { stroke-width:1.8; filter: drop-shadow(0 1px 1px #091326) }
 .timeline .ttlCell .slot, .timeline .ttlCell .leadTag, .ttlCell>span { z-index:2 }
-.ttlCell .responseEdge {
-  position:absolute; left:3px; top:0; bottom:0; z-index:2;
-  border-left:2px dashed #ff99cf; pointer-events:none;
+.timeline .ttlCell .responseEdge path, .delayedPulse {
+  fill: none;
+  stroke: #ffe34f;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  filter: drop-shadow(0 1px 1px #302910);
 }
+.rackPlot.pulseComparison svg { height: 100px }
+.rackPlot .responseKey { color: #ffe34f; margin-left: 14px }
+#valueGrip { gap: 6px }
+#valueBody .volts, .valuesTable .volts {
+  font: 12px ui-monospace, monospace;
+  color: #a8f1e2;
+  white-space: nowrap;
+}
+.calibration input { width: 88px }
+.calibration small { display: block; color: #abbbca }
 .timeRail {
   position:relative; height:14px; border-top:1px solid #11161d;
   background:#171d26; touch-action:none;
@@ -1927,7 +1940,7 @@ aside .line label {
 .timeBar label { display:flex; flex-direction:row; align-items:center; gap:5px }
 #followTime { width:auto; accent-color:var(--hi) }
 #valueWindow {
-  position:fixed; right:24px; top:165px; z-index:12; width:min(426px,85vw);
+  position:fixed; right:24px; top:165px; z-index:12; width:min(535px,85vw);
   border:1px solid #566272; border-radius:6px; background:#1a2029;
   box-shadow:0 12px 40px #0008; overflow:hidden;
 }

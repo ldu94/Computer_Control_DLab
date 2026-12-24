@@ -260,7 +260,16 @@ Trigger edge|触发边沿
 Low → High|低 → 高（上升沿）
 High → Low|高 → 低（下降沿）
 Expected response|预计响应时间
-Green shows TTL. Pink dashes mark the expected response, assuming the delay equals the lead.|绿色为 TTL，粉色虚线表示预计响应时间，假设设备延迟等于提前量。
+Solid green is the electrical TTL. Yellow dashes predict the device pulse if both edges are delayed by the lead time.|绿色实线为 TTL 电平，黄色虚线为预计的设备响应脉冲，假设两个边沿均延迟设定的提前量。
+Voltage / TTL|电压 / TTL
+Voltage settings|电压设置
+RF voltages|射频电压
+Uncalibrated|未校准
+Invalid voltage|电压无效
+Apply voltages|应用电压设置
+Open end|未检测到结束边沿
+Display only. Enter full-scale peak-to-peak volts for your RF load. Leave unknown values blank.|仅用于显示。请输入射频负载上的满量程峰峰值电压，未知时留空。
+RF estimates assume linear scaling. Each tone uses the same calibration.|射频估算假设振幅线性变化。同一通道的各频率分量共用校准值。
 No confirmed transition. Gray dashes mark the step start only.|未确认有效边沿。灰色虚线仅表示时间步起点。
 Set the preceding TTL to the starting level. Changing direction sets the base to that level.|请将前一步 TTL 设为起始电平。切换方向时基础电平也将设为起始电平。
 Drag to inspect time|拖动查看时间

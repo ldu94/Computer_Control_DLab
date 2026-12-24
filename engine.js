@@ -692,3 +692,26 @@ function hasTriggerEdge(plan, event, j) {
   return !!(before && after && before.out[j].values.TTL !== event.value && after.out[j].values.TTL === event
     .value)
 }
+
+// Estimate readouts only. The plan and driver always use their native units.
+function voltageReadout(channel, row) {
+  const cal = channel.voltage || {},
+    v = row.values;
+  if (channel.type === 'Analog') return [v.V];
+  if (!['DDS', 'RWG'].includes(channel.type)) return [];
+  const levels = row.tones ? row.tones.map(t => t[1]) : [v.Amplitude];
+  if (!Number.isFinite(cal.fullScale) || cal.fullScale <= 0) return null;
+  return levels.map(a => a * cal.fullScale)
+}
+
+// A delayed copy of the resolved pulse. A merged pulse stays active until
+// the first actual return edge. A missing return edge stays open.
+function expectedPulse(plan, event, j) {
+  if (!hasTriggerEdge(plan, event, j)) return null;
+  const back = plan.frames.find(f => f.start > event.start && f.out[j].values.TTL !== event.value);
+  return {
+    start: event.start + event.lead,
+    end: back ? back.start + event.lead : null,
+    level: event.value
+  }
+}

@@ -345,21 +345,58 @@ function clockText(t) {
     ' µs'
 }
 
+function voltageSettings() {
+  const list = p.channels.filter(c => ['DDS', 'RWG'].includes(c.type));
+  const field = (c, i, key) => '<input type="number" step="any" id="cal' + i + key + '" aria-label="' + esc(c
+      .name + ' ' + key) +
+    '" value="' + esc(c.voltage?.[key] ?? '') + '" placeholder="—">';
+  const body = table(['Channel', '1 FS (Vpp)'], list.map((c, i) => [
+    userLabel(c.name) + '<small>' + esc(c.port) + '</small>',
+    field(c, i, 'fullScale')
+  ]));
+  const saveLevels = () => {
+    const update = list.map((c, i) => {
+      const el = $('cal' + i + 'fullScale');
+      if (!el.validity.valid || el.value && !(el.valueAsNumber > 0)) throw Error(c.name + ' · ' + tr(
+        'Invalid voltage'));
+      return el.value ? {
+        fullScale: el.valueAsNumber
+      } : {}
+    });
+    list.forEach((c, i) => c.voltage = update[i])
+  };
+  menu(tr('Voltage settings'), '<p>' + tr(
+      'Display only. Enter full-scale peak-to-peak volts for your RF load. Leave unknown values blank.') +
+    '</p><div class="valuesTable calibration">' + body + '</div>' +
+    '<p>' + tr('RF estimates assume linear scaling. Each tone uses the same calibration.') + '</p>' +
+    btn('Apply voltages', saveLevels, 'blue'))
+}
+
+function displayVoltage(c, r) {
+  if (c.type === 'Digital') return '<b class="bit' + r.values.TTL + '">' + tr(r.values.TTL ? 'High' : 'Low')
+    .toUpperCase() + '</b>';
+  const volts = voltageReadout(c, r);
+  if (!volts) return '<small>' + tr('Uncalibrated') + '</small>';
+  if (!volts.length) return '—';
+  const rf = ['DDS', 'RWG'].includes(c.type);
+  return '<span class="volts">' + volts.map(v => (rf ? '≈ ' : '') + Number(v.toPrecision(7)) + (rf ? ' Vpp' :
+    ' V')).join('<br>') + '</span>'
+}
+
 function channelValues(point) {
   const fmt = n => Number(n.toPrecision(8));
-  return table([tr('Channel'), tr('Output')], point.out.map(r => {
+  return table([tr('Channel'), tr('Voltage / TTL'), tr('Output')], point.out.map(r => {
     const c = p.channels.find(x => x.id === r.id),
       v = r.values;
     let value;
     if (r.tones) value = r.tones.map(([offset, a, d]) => fmt(v.MHz + offset) + ' MHz · ' + fmt(a) +
       ' FS · ' + fmt(d) + '°').join('<br>');
-    else if ('TTL' in v) value = '<b class="bit' + v.TTL + '">' + tr(v.TTL ? 'High' : 'Low') + ' · ' + v
-      .TTL + '</b>';
+    else if ('TTL' in v) value = 'TTL';
     else if ('Command' in v) value = tr('Command only') + ' · ' + esc(v.Command || '—');
-    else if ('V' in v) value = fmt(v.V) + ' V';
+    else if ('V' in v) value = tr('Analog');
     else value = fmt(v.MHz) + ' MHz · ' + fmt(v.Amplitude) + ' FS · ' + fmt(v['Phase °']) + '°';
     return [userLabel(c.name) + '<small>' + esc(r.port) + (r.override ? ' · ' + tr('Override') : '') +
-      '</small>', value
+      '</small>', displayVoltage(c, r), value
     ]
   }))
 }
@@ -404,8 +441,10 @@ function timeBar() {
     '<label><input type="checkbox" id="followTime" ' + (followTime ? 'checked' : '') + '>' + tr(
       'Follow simulation') + '</label>' +
     btn('Channel values', () => valuesOpen = !valuesOpen, valuesOpen ? 'blue' : '') + '</div>' +
-    (valuesOpen ? '<section id="valueWindow"><div id="valueGrip">' + tr('Channel values') + btn('×', () =>
-      valuesOpen = false) + '</div><div id="valueBody"></div></section>' : '')
+    (valuesOpen ? '<section id="valueWindow"><div id="valueGrip">' + tr('Channel values') +
+      '<b class="space"></b>' + (p.channels.some(c => ['RWG', 'DDS'].includes(c.type)) ? btn('RF voltages',
+        voltageSettings) : '') + btn('×', () =>
+        valuesOpen = false) + '</div><div id="valueBody"></div></section>' : '')
 }
 
 function paintTime(t, manual = false) {
@@ -871,6 +910,8 @@ function track(c, j) {
   } [c.type] || '#97b2c4');
   const first = fs[0],
     digital = first === 'TTL';
+  const responses = digital && timingReview ? timingReview.triggers.filter(t => t.ch === c.id)
+    .map(t => expectedPulse(timingReview, t, j)).filter(Boolean) : [];
   const id = String(j + 1).padStart(2, '0');
   let rows = '';
   for (const k of c.folded ? fs.slice(0, 1) : fs) {
@@ -914,12 +955,6 @@ function track(c, j) {
           if (triggers.length) {
             hint = triggers.map(triggerSummary).join('\n');
             cls += ' hasTrigger';
-            for (const t of triggers)
-              if (t.anchor === s.id && hasTriggerEdge(timingReview, t, j)) {
-                const label = tr('Expected response') + ' · ' + clockText(timing.start);
-                contents += '<i class="responseEdge" title="' + esc(label) + '"></i>';
-                hint += '\n' + label
-              }
             contents += triggers.map(t => {
               const left = 100 * Math.max(0, t.start - timing.start) / timing.us;
               const width = 100 * (Math.min(t.end, timing.end) - Math.max(t.start, timing.start)) / timing
@@ -931,6 +966,25 @@ function track(c, j) {
             contents += btn((t.issues.length ? '⚠ ' : '↶ ') + t.lead + ' µs', () => openRack(c, p.steps.find(
                 x => x.id === t.anchor)),
               'leadTag ' + (t.issues.length ? 'warn' : ''))
+          }
+        }
+        if (timing) {
+          for (const pulse of responses) {
+            const end = pulse.end ?? Infinity;
+            if (pulse.start >= timing.end || end <= timing.start) continue;
+            const x = t => Math.min(100, Math.max(0, 100 * (t - timing.start) / timing.us));
+            const left = x(pulse.start),
+              right = x(end);
+            const y = pulse.level ? 10 : 34,
+              off = 44 - y;
+            const startEdge = pulse.start >= timing.start,
+              stopEdge = end <= timing.end;
+            const d = (startEdge ? 'M' + left + ' ' + off + 'V' + y : 'M0 ' + y) + 'H' + right + (stopEdge ?
+              'V' + off : '');
+            contents += '<svg class="responseEdge" viewBox="0 0 100 44" preserveAspectRatio="none">' +
+              '<path d="' + d + '" vector-effect="non-scaling-stroke"/></svg>';
+            hint += '\n' + tr('Expected response') + ' · ' + clockText(pulse.start) + ' → ' + (pulse.end ===
+              null ? tr('Open end') : clockText(end))
           }
         }
       } else if (k === 'Command') contents = esc(v);
@@ -1110,7 +1164,8 @@ function channels() {
     '</div></section>' +
     '<section><h3>Sequence channels · ' + p.channels.length +
     '</h3><p>Each resource can be assigned once. Change a channel name here.</p>' +
-    (p.channels.length ? table(['Name', 'Resource', 'Color', ''], p.channels.map((c, i) => [
+    (p.channels.length ? (p.channels.some(c => ['RWG', 'DDS'].includes(c.type)) ? btn('RF voltages',
+      voltageSettings) : '') + table(['Name', 'Resource', 'Color', ''], p.channels.map((c, i) => [
       input(c.name, v => {
         if (!v.trim()) throw Error('Enter a name');
         c.name = v.trim()

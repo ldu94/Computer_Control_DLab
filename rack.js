@@ -355,26 +355,34 @@ function openRack(c, s) {
       } else if (mode === 'pre') {
         const e = compiled.triggers.find(t => t.anchor === s.id && t.ch === c.id);
         if (e.invalid) throw Error(e.error);
-        const edge = hasTriggerEdge(compiled, e, j);
-        const pad = Math.max(1, Math.ceil((e.end - e.start) * .15));
-        const from = Math.max(0, e.start - pad),
-          to = Math.min(compiled.total, Math.max(f.origin, e.end) + pad);
+        const response = expectedPulse(compiled, e, j);
+        const pad = Math.max(1, Math.ceil((e.end - e.start) * .18));
+        const from = Math.max(0, e.start - pad);
+        const to = Math.max(f.origin, e.end, response?.end ?? (e.end + e.lead)) + pad;
         const X = t => 680 * (t - from) / (to - from);
         const path = compiled.frames.filter(t => t.start < to && from < t.end).map((t, i) =>
-          (i ? 'L' : 'M') + X(Math.max(from, t.start)) + ' ' + (t.out[j].values.TTL ? 9 : 54) + 'H' + X(Math
+          (i ? 'L' : 'M') + X(Math.max(from, t.start)) + ' ' + (t.out[j].values.TTL ? 9 : 53) + 'H' + X(Math
             .min(to, t.end))).join('');
         const affected = compiled.steps.filter(t => t.start < e.end && t.end > e.start).map(t => esc(t.name));
         const warnings = compiled.triggers.filter(t => t.ch === c.id && t.issues.length);
-        html = '<div class="rackPlot"><small>' + tr('Requested interval') + ' ' + e.start + '–' + e.end +
-          ' µs · ' + tr(edge ? 'Expected response' : 'Step starts at') + ' ' + f.origin +
-          ' µs</small><svg viewBox="0 0 680 62" preserveAspectRatio="none"><rect x="' + X(e.start) +
-          '" width="' + (X(e.end) - X(e.start)) +
-          '" height="62" fill="#ffb64438"/><path d="M' + X(f.origin) +
-          ' 0V62" stroke="' + (edge ? '#ff99cf' : '#89919c') +
-          '" stroke-width="2" stroke-dasharray="4 3"/><path d="' + path +
-          '" fill="none" stroke="#66e2ce" stroke-width="2"/></svg></div><p>' + tr(
-            edge ?
-            'Green shows TTL. Pink dashes mark the expected response, assuming the delay equals the lead.' :
+        const active = e.value ? 15 : 47,
+          idle = 62 - active;
+        const dashed = response ? 'M0 ' + idle + 'H' + X(response.start) + 'V' + active +
+          (response.end === null ? 'H680' : 'H' + X(response.end) + 'V' + idle + 'H680') : '';
+        html = '<div class="rackPlot pulseComparison"><small>' + tr('Requested interval') + ' ' + e.start +
+          '–' + e.end + ' µs</small>' +
+          (response ? '<small class="responseKey">' + tr('Expected response') + ' ' + response.start + '–' +
+            (response.end === null ? tr('Open end') : response.end + ' µs') + '</small>' : '') +
+          '<svg viewBox="0 0 680 62" preserveAspectRatio="none"><rect x="' + X(e.start) + '" width="' + (X(e
+            .end) - X(e.start)) +
+          '" height="62" fill="#ffb64424"/><path d="M' + X(f.origin) +
+          ' 0V62" stroke="#697786" stroke-dasharray="2 4"/>' +
+          '<path d="' + path +
+          '" fill="none" stroke="#66e2ce" stroke-width="2" vector-effect="non-scaling-stroke"/>' +
+          (response ? '<path class="delayedPulse" d="' + dashed + '" vector-effect="non-scaling-stroke"/>' :
+            '') +
+          '</svg></div><p>' + tr(response ?
+            'Solid green is the electrical TTL. Yellow dashes predict the device pulse if both edges are delayed by the lead time.' :
             'No confirmed transition. Gray dashes mark the step start only.') +
           '</p><p>' + tr('Affected steps') + ' · ' + affected.join(' → ') + '</p>' +
           warnings.map(t => '<div class="ttlNotice ' + (t.blocked ? 'blocked' : '') + '">' + esc(
