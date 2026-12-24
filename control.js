@@ -442,12 +442,12 @@ function buildQueue(kind) {
     loop
   }
 }
-async function startQueue(kind, hardware) {
+async function startQueue(kind, hardware, snapshot) {
   if (submitting || currentJob.busy) return;
   submitting = true;
   updateTransport();
   try {
-    const data = buildQueue(kind);
+    const data = snapshot || buildQueue(kind);
     if (hardware) {
       if (!access) throw Error('Connect in Hardware Manager first');
       const affected = data.plans.filter(q => q.triggers.some(t => t.issues.length));
@@ -457,13 +457,17 @@ async function startQueue(kind, hardware) {
       const outputs = data.plans[0].frames[0].out.map(x => x.port + ' ' + JSON.stringify(x.values) + (x
         .tones ? ' · tones ' + JSON.stringify(x.tones) : '')).join(
         '\n') + notices;
-      if (!confirm(language === 'zh-CN' ? '硬件输出 · ' + data.plans.length + ' 次实验 · ' + serialPort +
+      const context = kind === 'endpoint' ? tr('Output timestep') + ' · ' + data.sequence.name + ' · ' +
+        data.plans[0].total / 1000 + ' ms\n' : '';
+      if (!confirm(context + (language === 'zh-CN' ? '硬件输出 · ' + data.plans.length + ' 次实验 · ' +
+          serialPort +
           '\n首帧：\n' + outputs +
-          '\n确认前请检查整个序列。初始化会影响机架。停止仅取消后续实验。是否继续？' : 'LIVE OUTPUT · ' + data.plans.length + ' shot(s) on ' +
+          '\n确认前请检查整个序列。初始化会影响机架。停止仅取消后续实验。是否继续？' : 'LIVE OUTPUT · ' + data.plans.length +
+          ' shot(s) on ' +
           serialPort + '\nFirst frame:\n' +
           outputs +
           '\nReview the entire sequence before confirming. Initialization affects the rack. Stop cancels future shots only. Proceed?'
-        )) return
+        ))) return
     }
     currentJob = await api('run', {
       ...data,
@@ -582,6 +586,8 @@ function showStatus() {
   const text = (j.hardware ? 'Hardware' : 'Simulation') + ' · ' + j.state + ' · ' + j.done + '/' + (j.loop ?
       '∞' : j.count) +
     ' · iteration ' + (j.iteration ?? '—');
+  if (followTime && plan && !j.hardware && j.busy && j.iteration === plan.index &&
+    plan.steps.some(s => s.id === j.step)) paintTime((j.fraction || 0) * plan.total);
   $('state').textContent = tr(text);
   $('progress').value = j.loop ? (j.fraction || 0) : (j.done + (j.fraction || 0)) / j.count;
   document.querySelectorAll('[data-step]').forEach(el => el.classList.toggle('now', !!j.busy && p.steps[+el

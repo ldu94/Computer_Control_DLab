@@ -193,6 +193,7 @@ function replace(q) {
     }))
   });
   p = q;
+  cursorUs = 0;
   si = ci = page = 0;
   filter = 'All';
   log('Loaded ' + p.name)
@@ -333,9 +334,154 @@ function move(d) {
   insertAtGap(si, si + (d > 0 ? 2 : -1))
 }
 
+let cursorUs = 0,
+  valuesOpen = false,
+  windowPos = null,
+  followTime = false;
+
+function clockText(t) {
+  const digits = n => String(n).padStart(3, '0');
+  return Math.floor(t / 1e6) + ' s  ' + digits(Math.floor(t / 1000) % 1000) + ' ms  ' + digits(t % 1000) +
+    ' µs'
+}
+
+function channelValues(point) {
+  const fmt = n => Number(n.toPrecision(8));
+  return table([tr('Channel'), tr('Output')], point.out.map(r => {
+    const c = p.channels.find(x => x.id === r.id),
+      v = r.values;
+    let value;
+    if (r.tones) value = r.tones.map(([offset, a, d]) => fmt(v.MHz + offset) + ' MHz · ' + fmt(a) +
+      ' FS · ' + fmt(d) + '°').join('<br>');
+    else if ('TTL' in v) value = '<b class="bit' + v.TTL + '">' + tr(v.TTL ? 'High' : 'Low') + ' · ' + v
+      .TTL + '</b>';
+    else if ('Command' in v) value = tr('Command only') + ' · ' + esc(v.Command || '—');
+    else if ('V' in v) value = fmt(v.V) + ' V';
+    else value = fmt(v.MHz) + ' MHz · ' + fmt(v.Amplitude) + ' FS · ' + fmt(v['Phase °']) + '°';
+    return [userLabel(c.name) + '<small>' + esc(r.port) + (r.override ? ' · ' + tr('Override') : '') +
+      '</small>', value
+    ]
+  }))
+}
+
+function outputStep(i) {
+  const step = plan.steps.find(s => s.id === p.steps[i].id);
+  const point = inspectTime(plan, step.end, true);
+  const send = live => {
+    const q = endpointSequence(p, plan, step.id, Number($('holdMs').value));
+    const data = {
+      sequence: q,
+      plans: [compile(q)],
+      gap: 0,
+      loop: false
+    };
+    if (live && (point.out.some(r => r.override) || plan.triggers.some(t => t.issues.length)))
+      throw Error(tr('Release overrides and resolve trigger warnings first.'));
+    if (serverToken) return startQueue('endpoint', live, data);
+    simulate('endpoint', data)
+  };
+  const available = point.out.some(r => !('Command' in r.values));
+  const blocked = point.out.some(r => r.override) || plan.triggers.some(t => t.issues.length);
+  menu(tr('Output timestep') + ' · ' + userLabel(step.name),
+    '<p>' + tr('Final values immediately before') + ' ' + clockText(step.end) + ' · ' + tr('Iteration') +
+    ' ' + plan.index + '</p>' +
+    '<div class="valuesTable">' + channelValues(point) + '</div><p>' + tr(
+      'One timed hold only. Commands are excluded. Hardware requests idle afterward.') + '</p>' +
+    (blocked ? '<p class="ttlNotice">' + tr('Release overrides and resolve trigger warnings first.') +
+      '</p>' : '') +
+    line(lab('Hold duration (ms)',
+        '<input id="holdMs" type="number" min="0.5" max="8000" step="0.001" value="1000">'),
+      btn('Simulate hold', () => send(false), 'blue', !available || currentJob.busy),
+      btn('Output on hardware', () => send(true), 'red', !available || !access || blocked || currentJob
+        .busy)))
+}
+
+function timeBar() {
+  if (!plan) return '';
+  return '<div class="timeBar"><b>' + tr('Cursor') + '</b><output id="clockText"></output>' +
+    '<input id="timeSeek" type="range" min="0" max="' + plan.total + '" step="1" aria-label="Cursor">' +
+    '<input id="timeNumber" type="number" min="0" max="' + plan.total + '" aria-label="Time (µs)"> µs' +
+    '<label><input type="checkbox" id="followTime" ' + (followTime ? 'checked' : '') + '>' + tr(
+      'Follow simulation') + '</label>' +
+    btn('Channel values', () => valuesOpen = !valuesOpen, valuesOpen ? 'blue' : '') + '</div>' +
+    (valuesOpen ? '<section id="valueWindow"><div id="valueGrip">' + tr('Channel values') + btn('×', () =>
+      valuesOpen = false) + '</div><div id="valueBody"></div></section>' : '')
+}
+
+function paintTime(t, manual = false) {
+  if (!plan || !$('clockText')) return;
+  if (manual) {
+    followTime = false;
+    $('followTime').checked = false
+  }
+  cursorUs = Math.max(0, Math.min(plan.total, Math.round(t)));
+  const point = inspectTime(plan, cursorUs);
+  const step = plan.steps.find(s => s.id === point.step);
+  $('clockText').textContent = clockText(cursorUs);
+  $('timeSeek').value = cursorUs;
+  if (document.activeElement !== $('timeNumber')) $('timeNumber').value = cursorUs;
+  const table = document.querySelector('.timeline');
+  const col = p.steps.findIndex(s => s.id === point.step) + 1;
+  if (table.dataset.cursor !== String(col)) {
+    table.querySelectorAll('.atCursor').forEach(el => el.classList.remove('atCursor'));
+    for (const row of table.rows) row.cells[col]?.classList.add('atCursor');
+    table.dataset.cursor = col
+  }
+  table.style.setProperty('--cursor', 100 * (cursorUs - step.start) / step.us + '%');
+  if ($('valueBody')) $('valueBody').innerHTML = '<div class="readTime">' + clockText(cursorUs) + ' · ' +
+    userLabel(step.name) + '</div>' + channelValues(point)
+}
+
+function initTime() {
+  if (!$('clockText')) return;
+  $('timeSeek').oninput = e => paintTime(+e.target.value, true);
+  $('timeNumber').onchange = e => {
+    paintTime(+e.target.value, true);
+    e.target.value = cursorUs
+  };
+  $('followTime').onchange = e => followTime = e.target.checked;
+  const matrix = $('matrix');
+  const seek = e => {
+    const rails = [...matrix.querySelectorAll('.timeRail.enabled')];
+    const rail = rails.find(el => el.getBoundingClientRect().right > e.clientX) || rails.at(-1);
+    const rect = rail.getBoundingClientRect(),
+      s = plan.steps.find(t => t.id === rail.dataset.id);
+    paintTime(s.start + Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * s.us, true)
+  };
+  matrix.onpointerdown = e => {
+    if (e.button !== 0 || !e.target.closest('.timeRail.enabled')) return;
+    e.preventDefault();
+    matrix.setPointerCapture(e.pointerId);
+    seek(e);
+    matrix.onpointermove = seek;
+    matrix.onlostpointercapture = () => matrix.onpointermove = null
+  };
+  const w = $('valueWindow');
+  if (w) {
+    const place = (x, y) => {
+      windowPos = [Math.max(0, Math.min(x, innerWidth - w.offsetWidth)), Math.max(0, Math.min(y,
+        innerHeight - w.offsetHeight))];
+      w.style.left = windowPos[0] + 'px';
+      w.style.top = windowPos[1] + 'px'
+    };
+    if (windowPos) place(...windowPos);
+    $('valueGrip').onpointerdown = e => {
+      if (e.target.closest('button')) return;
+      const grip = e.currentTarget,
+        dx = e.clientX - w.offsetLeft,
+        dy = e.clientY - w.offsetTop;
+      grip.setPointerCapture(e.pointerId);
+      grip.onpointermove = ev => place(ev.clientX - dx, ev.clientY - dy);
+      grip.onlostpointercapture = () => grip.onpointermove = null
+    }
+  }
+  paintTime(cursorUs)
+}
+
 function stepMenu(i) {
   si = i;
-  menu('Timestep ' + (i + 1), btn('Insert before', () => addStep(false, si)) + btn('Insert after', () =>
+  menu('Timestep ' + (i + 1), btn('Output timestep', () => outputStep(i), 'blue', !plan || !p.steps[i]
+    .enabled) + btn('Insert before', () => addStep(false, si)) + btn('Insert after', () =>
     addStep()) + btn('Duplicate', () => addStep(true)) + btn('Move left', () => move(-1)) + btn(
     'Move right', () => move(1)) + btn('Delete', delStep, 'red'))
 }
@@ -755,7 +901,11 @@ function track(c, j) {
         const mixed = new Set(a).size > 1;
         cls = mixed ? 'mixed' : a[0] ? 'raised' : 'rest';
         const pulse = p.pulses.find(q => q.ch === c.id && (q.start === s.id || q.end === s.id));
-        contents = mixed ? trace(c, k, s.id) : '';
+        contents = trace(c, k, s.id);
+        cls += ' ttlCell';
+        if (mixed) contents += plan.frames.filter(f => f.step === s.id && f.out[j].values.TTL).map(f =>
+          '<i class="highFill" style="left:' + 100 * (f.start - f.origin) / f.span + '%;width:' + 100 * (f
+            .end - f.start) / f.span + '%"></i>').join('');
         contents += '<span>' + esc(pulse?.name || (mixed ? 'Pulse' : a[0] ? 'High' : 'Low')) + '</span>'
         const timing = timingReview?.steps.find(t => t.id === s.id);
         if (timing) {
@@ -764,6 +914,12 @@ function track(c, j) {
           if (triggers.length) {
             hint = triggers.map(triggerSummary).join('\n');
             cls += ' hasTrigger';
+            for (const t of triggers)
+              if (t.anchor === s.id && hasTriggerEdge(timingReview, t, j)) {
+                const label = tr('Expected response') + ' · ' + clockText(timing.start);
+                contents += '<i class="responseEdge" title="' + esc(label) + '"></i>';
+                hint += '\n' + label
+              }
             contents += triggers.map(t => {
               const left = 100 * Math.max(0, t.start - timing.start) / timing.us;
               const width = 100 * (Math.min(t.end, timing.end) - Math.max(t.start, timing.start)) / timing
@@ -815,7 +971,7 @@ function sequence() {
   for (const [i, s] of p.steps.entries()) {
     const timing = plan?.steps.find(q => q.id === s.id);
     heads +=
-      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" draggable="true" title="Drag to insert between steps" data-click="${hook(()=>si=i)}"><b>⠿ ${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${parameter(s,'ms','Duration (ms)')} ms ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div></th>`
+      `<th data-step="${i}" class="stephead ${si===i?'chosen':''} ${s.enabled?'':'mutestep'}"><div class="ruler" draggable="true" title="Drag to insert between steps" data-click="${hook(()=>si=i)}"><b>⠿ ${String(i+1).padStart(2,'0')}</b> ${timing?timing.start/1000+' ms':'—'}</div><div class="column">${edit(s,'name')}<div>${parameter(s,'ms','Duration (ms)')} ms ${btn(s.enabled?'●':'○',()=>s.enabled=!s.enabled,'enableDot')}</div></div><div class="timeRail ${timing?'enabled':''}" data-id="${esc(s.id)}" title="Drag to inspect time"></div></th>`
   }
   let html = toolbar + '<div id="matrix" class="arrange"><table class="timeline" style="width:' + (224 + n *
       zoom + 58) + 'px"><colgroup><col style="width:224px">' + p.steps.map(() => '<col style="width:' + zoom +
@@ -828,7 +984,7 @@ function sequence() {
       'Choose a resource in Channel Manager and give it a name.' :
       'Set the duration and outputs for your first step.') + '</p>' + (!m ? btn('Channel Manager', () => go(
       7), 'blue') : btn('+ Timestep', insert, 'blue')) + '</div>';
-  return html + '</div>' + (n ? inspector() :
+  return html + '</div>' + timeBar() + (n ? inspector() :
     '<aside>Right-click a numeric field to link a variable. The timeline uses equal-width steps.</aside>')
 }
 document.oncontextmenu = e => {
@@ -1032,14 +1188,14 @@ function waves() {
     }))
 }
 
-function simulate(kind) {
+function simulate(kind, snapshot) {
   if (currentJob.busy || submitting || !plan) return;
   if (serverToken) return startQueue(kind, false);
   const {
     plans,
     gap,
     loop
-  } = buildQueue(kind);
+  } = snapshot || buildQueue(kind);
   let i = 0,
     elapsed = 0,
     last = performance.now();
@@ -1213,6 +1369,7 @@ function render() {
     p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + transport();
   for (const id of ['menu', 'tabs', 'main', 'foot']) localize($(id));
+  initTime();
   showStatus()
 }
 document.onkeydown = e => {

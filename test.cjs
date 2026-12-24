@@ -366,3 +366,43 @@ early.steps[1].enabled = false;
 assert.equal(compile(early).triggers[0].start, 500);
 early.steps.reverse();
 assert.throws(() => compile(early), /before this step/);
+
+const {
+  inspectTime,
+  endpointSequence,
+  hasTriggerEdge
+} = require('node:vm').runInNewContext(
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') +
+  ';({inspectTime,endpointSequence,hasTriggerEdge})');
+const original = example(),
+  timeline = compile(original);
+assert.equal(inspectTime(timeline, 512500).out[7].values.V, 5.5);
+assert.equal(inspectTime(timeline, 525000).out[2].values.TTL, 0);
+assert.equal(inspectTime(timeline, 525000, true).out[2].values.TTL, 1);
+assert.equal(inspectTime(timeline, timeline.total).step, 's7');
+const holdPlan = compile(endpointSequence(original, timeline, 's1', 1000));
+assert.equal(holdPlan.frames.length, 1);
+assert.equal(holdPlan.total, 1000000);
+assert.equal(holdPlan.frames[0].out[2].values.TTL, 1);
+assert.equal(holdPlan.frames[0].out[7].values.V.join(','), '7,7,Hold');
+assert.throws(() => endpointSequence(original, timeline, 's1', 0));
+original.channels[0].cells.s1 = {
+  TTL: 1,
+  rack: {
+    name: 'Camera',
+    kind: 'pre',
+    gate: [100, 50],
+    level: 0,
+    policy: 'force'
+  }
+};
+const falling = compile(original);
+assert.ok(hasTriggerEdge(falling, falling.triggers[0], 0));
+assert.equal(inspectTime(falling, 499900).out[0].values.TTL, 0);
+assert.equal(inspectTime(falling, 499950).out[0].values.TTL, 1);
+const toneHold = compile(endpointSequence(synth, compiled, 'next', 1));
+assert.equal(toneHold.frames[0].out[0].tones[1][2], 90);
+assert.equal(toneHold.frames[0].out[0].tones.length, 2);
+assert.equal(inspectTime(timeline, 536400).out[5].values.TTL, 1);
+assert.equal(inspectTime(timeline, 536400, true).out[5].values.TTL, 0);
+assert.equal(compile(endpointSequence(original, falling, 's0', 100)).frames[0].out[0].values.TTL, 1);

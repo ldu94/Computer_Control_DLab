@@ -1889,3 +1889,64 @@ aside .line label {
 }
 .ttlNotice.blocked { background:#492a30; border-color:#ff8176; color:#ffc6bf }
 #rackMessage.red { color: #ffaea6; overflow-wrap:anywhere }
+
+/* Resolved digital output, with amplitude blocks beneath the stepped line. */
+.timeline .ttlCell.raised { background: color-mix(in srgb,var(--accent) 67%,#151e2b) }
+.ttlCell .highFill { position:absolute; inset-block:0; background:var(--accent); opacity:.6; pointer-events:none }
+.timeline .ttlCell svg { z-index:1; color:#bde9ff; pointer-events:none; overflow:visible }
+.timeline .ttlCell svg path { stroke-width:1.8; filter: drop-shadow(0 1px 1px #091326) }
+.timeline .ttlCell .slot, .timeline .ttlCell .leadTag, .ttlCell>span { z-index:2 }
+.ttlCell .responseEdge {
+  position:absolute; left:3px; top:0; bottom:0; z-index:2;
+  border-left:2px dashed #ff99cf; pointer-events:none;
+}
+.timeRail {
+  position:relative; height:14px; border-top:1px solid #11161d;
+  background:#171d26; touch-action:none;
+}
+.timeRail.enabled {
+  cursor:crosshair;
+  background:repeating-linear-gradient(to right,#657181 0 1px,transparent 1px 10%) left bottom / 100% 6px no-repeat,#151a21;
+}
+.atCursor .timeRail::after, .timeline .clip.atCursor::after {
+  content:""; position:absolute; z-index:3; top:0; bottom:0; width:2px;
+  left:clamp(0px,var(--cursor),calc(100% - 2px)); pointer-events:none;
+  background:#ffe477; box-shadow:0 0 5px #ffdc4a6b;
+}
+.atCursor .timeRail::before {
+  content:""; position:absolute; top:0; left:calc(var(--cursor) - 5px);
+  border:6px solid transparent; border-top:9px solid #ffe477;
+}
+.timeBar {
+  display:flex; align-items:center; gap:8px; padding:4px 12px; flex:none;
+  background:#171d25; border-block:1px solid #10151c; white-space:nowrap;
+}
+#clockText,.readTime { font: 13px ui-monospace,monospace; color:#ffe477; white-space:pre }
+#timeSeek { flex:1; min-width:60px; accent-color:#f9ce57; cursor:ew-resize; padding:0 }
+#timeNumber { width:102px; text-align:right; font-family:ui-monospace,monospace }
+.timeBar label { display:flex; flex-direction:row; align-items:center; gap:5px }
+#followTime { width:auto; accent-color:var(--hi) }
+#valueWindow {
+  position:fixed; right:24px; top:165px; z-index:12; width:min(426px,85vw);
+  border:1px solid #566272; border-radius:6px; background:#1a2029;
+  box-shadow:0 12px 40px #0008; overflow:hidden;
+}
+#valueGrip { display:flex; align-items:center; justify-content:space-between;
+  background:#323d4b; padding:5px 10px; font-weight:600; cursor:move; touch-action:none; user-select:none }
+#valueBody,.valuesTable { max-height: min(49vh,470px); overflow:auto }
+#valueBody table,.valuesTable table { width:100%; font-variant-numeric:tabular-nums }
+#valueBody small,.valuesTable small { display:block; color:#99aabc }
+.readTime { padding:8px; background:#141921; position:sticky; top:0; z-index:2 }
+.bit1 { color:#66edc9 }
+.bit0 { color:#abb9ce }
+#holdMs { width:100px }
+#valueBody th, .valuesTable th {
+  background:#323c49; color:#edf3f9; text-align:left; font-weight:600
+}
+#valueBody :is(th,td),.valuesTable :is(th,td) {
+  border-color:#394351; padding:6px 9px; white-space:normal; overflow-wrap:anywhere
+}
+#valueBody tbody tr:nth-child(even),.valuesTable tbody tr:nth-child(even) { background:#ffffff05 }
+#valueBody thead { position:static }
+.timeBar input[type=range] { height:14px; background:transparent }
+#valueWindow button { line-height:16px }

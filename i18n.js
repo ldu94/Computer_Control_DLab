@@ -256,6 +256,26 @@ e.g. Cooling AOM|例如 冷却光 AOM
 No vendor rack probe. Slots 1 and 3 are configured only.|未安装厂商机架探测程序。插槽 1 和 3 仅为配置值。
 Install pyserial for full serial identification.|安装 pyserial 以获取完整的串口信息。
 No matching resources. Try another filter or enter a manual address.|没有匹配的资源。请更改筛选条件或手动输入地址。
+Trigger edge|触发边沿
+Low → High|低 → 高（上升沿）
+High → Low|高 → 低（下降沿）
+Expected response|预计响应时间
+Green shows TTL. Pink dashes mark the expected response, assuming the delay equals the lead.|绿色为 TTL，粉色虚线表示预计响应时间，假设设备延迟等于提前量。
+No confirmed transition. Gray dashes mark the step start only.|未确认有效边沿。灰色虚线仅表示时间步起点。
+Set the preceding TTL to the starting level. Changing direction sets the base to that level.|请将前一步 TTL 设为起始电平。切换方向时基础电平也将设为起始电平。
+Drag to inspect time|拖动查看时间
+Cursor|时间光标
+Time (µs)|时间 (µs)
+Follow simulation|跟随仿真
+Output timestep|输出此时间步
+Channel values|通道数值
+Final values immediately before|结束前的输出值
+Command only|仅命令
+One timed hold only. Commands are excluded. Hardware requests idle afterward.|仅执行一次定时保持，不发送命令。结束后请求硬件进入空闲状态。
+Release overrides and resolve trigger warnings first.|请先解除覆盖并解决触发警告。
+Hold duration (ms)|保持时长 (ms)
+Simulate hold|仿真保持
+Output on hardware|在硬件上输出
 Pre-trigger|预触发
 Advance a camera or shutter edge|提前触发相机或快门
 Lead (µs)|提前量 (µs)

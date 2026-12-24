@@ -623,3 +623,72 @@ function cycleTones(text, fundamental) {
     'Scale the samples down. Summed amplitudes exceed 1 FS.');
   return tones
 }
+
+// Normal inspection is right-continuous. Step output uses the incoming side
+// of a boundary for digital values and the exact endpoint for envelopes.
+function inspectTime(plan, us, before = false) {
+  if (!Number.isSafeInteger(us) || us < 0 || us > plan.total) throw Error('Time outside sequence');
+  const left = us > 0 && (before || us === plan.total);
+  const f = plan.frames.find(frame => left ? frame.end >= us : frame.end > us);
+  const x = (us - f.origin) / f.span;
+  return {
+    step: f.step,
+    us,
+    out: f.out.map(r => ({
+      ...r,
+      values: Object.fromEntries(
+        Object.entries(r.values).map(([key, v]) => [key, Array.isArray(v) ? sample(v, x) : v]))
+    }))
+  }
+}
+
+function endpointSequence(project, plan, stepId, ms) {
+  const step = plan.steps.find(s => s.id === stepId);
+  if (!step || plan.triggers.some(t => t.blocked)) throw Error('Choose a valid enabled timestep');
+  if (!Number.isFinite(ms) || ms < 0.5 || ms > 8000 || Math.round(ms * 1000) / 1000 !== ms)
+    throw Error('Use 0.5–8000 ms with whole microseconds');
+  const point = inspectTime(plan, step.end, true);
+  const channels = [];
+  for (const [j, r] of point.out.entries()) {
+    if ('Command' in r.values) continue;
+    const cell = {};
+    for (const [key, value] of Object.entries(r.values))
+      cell[key] = key === 'TTL' ? value : [value, value, 'Hold'];
+    if (r.tones) cell.rack = {
+      kind: 'bank',
+      name: 'Endpoint tones',
+      extra: r.tones.slice(1)
+    };
+    channels.push({
+      ...project.channels[j],
+      cells: {
+        endpoint: cell
+      },
+      override: null
+    })
+  }
+  if (!channels.length) throw Error('No channels with holdable outputs');
+  return {
+    ...project,
+    name: project.name + ' · ' + step.name + ' · endpoint',
+    steps: [{
+      id: 'endpoint',
+      name: step.name,
+      enabled: true,
+      ms
+    }],
+    channels,
+    pulses: [],
+    repeats: 1,
+    delay: 0,
+    randomize: false
+  }
+}
+
+function hasTriggerEdge(plan, event, j) {
+  if (event.blocked || event.skipped) return false;
+  const before = plan.frames.find(f => f.end === event.start),
+    after = plan.frames.find(f => f.start === event.start);
+  return !!(before && after && before.out[j].values.TTL !== event.value && after.out[j].values.TTL === event
+    .value)
+}

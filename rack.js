@@ -182,18 +182,21 @@ function openRack(c, s) {
       const r = draft.rack;
       const choose = (label, key, items) => '<label>' + tr(label) + '<select data-do="' +
         (actions.push(v => {
-          r[key] = items[+v][0]
+          r[key] = items[+v][0];
+          if (key === 'level') draft.TTL = 1 - r.level
         }) - 1) + '">' + items.map(([v, text], i) =>
           '<option value="' + i + '" ' + (v === r[key] ? 'selected' : '') + '>' + tr(text) + '</option>')
         .join('') + '</select></label>';
-      return '<p>' + tr('The leading edge occurs before this step. Width starts at that edge.') + '</p>' +
+      return '<p>' + tr('The leading edge occurs before this step. Width starts at that edge.') + ' ' + tr(
+          'Set the preceding TTL to the starting level. Changing direction sets the base to that level.') +
+        '</p>' +
         row(number(r.gate, 0, 'Lead (µs)'), choose('End mode', 'untilEnd', [
             [false, 'Fixed width'],
             [true, 'Through step end']
           ]),
-          r.untilEnd ? '' : number(r.gate, 1, 'Width (µs)'), choose('Active level', 'level', [
-            [1, 'High'],
-            [0, 'Low']
+          r.untilEnd ? '' : number(r.gate, 1, 'Width (µs)'), choose('Trigger edge', 'level', [
+            [1, 'Low → High'],
+            [0, 'High → Low']
           ])) +
         row(choose('On conflict', 'policy', [
             ['block', 'Block run'],
@@ -205,7 +208,7 @@ function openRack(c, s) {
             '') + '>' + tr(v ? 'High' : 'Low') + '</option>').join('') + '</select></label>') +
         '<p>' + tr(
           'Priority replaces only the overlap and can split or merge earlier pulses. It cannot guarantee a fresh edge.'
-          ) + '</p>'
+        ) + '</p>'
     }
     if (mode === 'train') return row(...['Delay (µs)', 'Width (µs)', 'Period (µs)', 'Count'].map((x, i) =>
       number(draft.rack.gate, i, x)));
@@ -352,6 +355,7 @@ function openRack(c, s) {
       } else if (mode === 'pre') {
         const e = compiled.triggers.find(t => t.anchor === s.id && t.ch === c.id);
         if (e.invalid) throw Error(e.error);
+        const edge = hasTriggerEdge(compiled, e, j);
         const pad = Math.max(1, Math.ceil((e.end - e.start) * .15));
         const from = Math.max(0, e.start - pad),
           to = Math.min(compiled.total, Math.max(f.origin, e.end) + pad);
@@ -362,13 +366,16 @@ function openRack(c, s) {
         const affected = compiled.steps.filter(t => t.start < e.end && t.end > e.start).map(t => esc(t.name));
         const warnings = compiled.triggers.filter(t => t.ch === c.id && t.issues.length);
         html = '<div class="rackPlot"><small>' + tr('Requested interval') + ' ' + e.start + '–' + e.end +
-          ' µs · ' + tr('Step starts at') + ' ' + f.origin +
+          ' µs · ' + tr(edge ? 'Expected response' : 'Step starts at') + ' ' + f.origin +
           ' µs</small><svg viewBox="0 0 680 62" preserveAspectRatio="none"><rect x="' + X(e.start) +
           '" width="' + (X(e.end) - X(e.start)) +
           '" height="62" fill="#ffb64438"/><path d="M' + X(f.origin) +
-          ' 0V62" stroke="#eee" stroke-dasharray="4 3"/><path d="' + path +
+          ' 0V62" stroke="' + (edge ? '#ff99cf' : '#89919c') +
+          '" stroke-width="2" stroke-dasharray="4 3"/><path d="' + path +
           '" fill="none" stroke="#66e2ce" stroke-width="2"/></svg></div><p>' + tr(
-            'Amber shows the request. Green shows the resolved TTL. The dashed line marks the step start.') +
+            edge ?
+            'Green shows TTL. Pink dashes mark the expected response, assuming the delay equals the lead.' :
+            'No confirmed transition. Gray dashes mark the step start only.') +
           '</p><p>' + tr('Affected steps') + ' · ' + affected.join(' → ') + '</p>' +
           warnings.map(t => '<div class="ttlNotice ' + (t.blocked ? 'blocked' : '') + '">' + esc(
             triggerSummary(t)) + '</div>').join('')
