@@ -2006,3 +2006,22 @@ aside .line label {
 }
 .transportClock #iterationClock { color:#e2edf7; font-size:17px }
 @media(max-width:1150px){.timeBar {flex-wrap:wrap} .transportClock #clockText {font-size:17px}}
+
+#variableMonitor {
+  position:fixed; left:28px; top:145px; width:min(470px,88vw); z-index:14;
+  background:#19212b; border:1px solid #536174; border-radius:6px;
+  box-shadow:0 12px 40px #0008; overflow:hidden; font-variant-numeric:tabular-nums;
+}
+#variableGrip {display:flex; align-items:center; background:#323d4b; padding:5px 10px;
+  font-weight:600; cursor:move; touch-action:none; user-select:none}
+#runLine {padding:8px 12px; color:#86d8fc; background:#101821}
+#runValues {max-height:22vh; overflow:auto; padding:6px 12px}
+#runValues div {display:flex; justify-content:space-between; padding:4px 0; gap:12px; overflow-wrap:anywhere}
+#runValues strong {font-family:ui-monospace,monospace; color:#8be5bf}
+#runLog {max-height:27vh; overflow:auto}
+#runLog table {width:100%; font-size:12px}
+#runLog th {position:sticky;top:0; background:#2b3643}
+#runLog :is(td,th) {padding:5px 8px; text-align:left; white-space:nowrap}
+#runLog td:last-child {white-space:normal; overflow-wrap:anywhere; min-width:105px}
+#runLog tbody tr:first-child {background:#244152; color:#c5edff}
+@media(max-width:1280px){.timeBar {flex-wrap:wrap}}

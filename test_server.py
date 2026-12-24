@@ -48,6 +48,17 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(log["events"][-1]["event"], "Completed")
         self.assertEqual(log["snapshot"]["order"], [0,0])
 
+    def test_recent_shots(self):
+        plans = [dict(shot(), total=500, index=i, count=35, variables={"amp":i/1000})
+                 for i in reversed(range(35))]
+        server.api("run", dict(self.data, plans=plans))
+        result = self.wait()
+        self.assertEqual(result["iterations"],35)
+        self.assertEqual([e["shot"] for e in result["recent"]], list(range(4,36)))
+        self.assertEqual(result["recent"][0]["values"], {"amp":.031})
+        self.assertEqual(result["elapsed_us"],500)
+        self.assertFalse(result["timing"])
+
     def test_repeat(self):
         data = dict(self.data, loop=True, plans=[shot()])
         with self.assertRaisesRegex(ValueError, "simulated"):

@@ -217,6 +217,13 @@ Download log|下载日志
 Restore snapshot|恢复快照
 Event|事件
 Shot|实验次数
+Seen UTC|观测时间 UTC
+Shot time|本次计时
+Host elapsed|主机计时
+Live variables|实时变量
+Idle|空闲
+No variables in this run|本次运行没有变量
+Waiting for a run|等待运行
 Iteration|迭代
 Variables|变量
 Scan interfaces and rack|扫描接口及机架

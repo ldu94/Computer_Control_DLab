@@ -134,7 +134,9 @@ def worker(folder, plans, hardware, serial, gap, loop, retain):
                         result = "Aborted"
                         break
                     if not job["pause"]:
-                        job.update(**entry)
+                        # Include short shots that start and finish between status polls.
+                        recent = job["recent"][-31:] + [dict(entry, time=now())]
+                        job.update(**entry, recent=recent, fraction=0, tick=time.monotonic())
                         break
                 time.sleep(.025)
             if result == "Aborted":
@@ -176,17 +178,36 @@ def worker(folder, plans, hardware, serial, gap, loop, retain):
             if not loop:
                 record(folder, event="Returned" if hardware else "Simulated", **entry)
             with lock:
-                job.update(done=n+1, step=None, fraction=0)
+                job.update(done=n+1, step=None, fraction=0,
+                           elapsed_us=elapsed_us() if hardware else plan["total"])
+                job.pop("tick", None)
     except Exception as e:
         result = f"Failed: {e}. Inspect driver.log and verify outputs."
     finally:
         with lock:
             if job["abort"] and result == "Completed":
                 result = "Aborted"
+            if "tick" in job:
+                job.update(elapsed_us=elapsed_us())
+                job.pop("tick")
             job.update(state=result, busy=False)
             if hardware:
                 session = None
             record(folder, event=result, shot=job["done"])
+
+
+def elapsed_us():
+    if "tick" not in job:
+        return job.get("elapsed_us", 0)
+    if job["hardware"] or job["retain"]:
+        return round((time.monotonic()-job["tick"])*1e6)
+    return round(job["fraction"]*job["duration_us"])
+
+
+def status():
+    result = dict(job, elapsed_us=elapsed_us(), timing="tick" in job)
+    result.pop("tick", None)
+    return result
 
 
 def submit(data):
@@ -223,17 +244,20 @@ def submit(data):
                     gap_ms=gap*1000, retain=retain, loop=loop, order=[q["index"] for q in plans], started=now())
     (folder / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf8")
     job = dict(state="Running", hardware=hardware, busy=True, pause=False, abort=False,
-               done=0, retain=retain, loop=loop, count=len(plans), id=folder.name)
+               done=0, retain=retain, loop=loop, count=len(plans), id=folder.name,
+               recent=[], iterations=plans[0].get("count"),
+               units={v["name"]: v["unit"] for v in data["sequence"].get("vars", [])
+                      if v.get("unit")})
     record(folder, event="Queued", **snapshot | {"sequence": data["sequence"]["name"]})
     threading.Thread(target=worker, args=(folder, plans, hardware, serial, gap, loop, retain)).start()
-    return job.copy()
+    return status()
 
 
 def api(path, data):
     global session
     with lock:
         if path == "status":
-            return dict(job, supportsHold=True, connected=bool(session and data.get("key") == session["key"]))
+            return dict(status(), supportsHold=True, connected=bool(session and data.get("key") == session["key"]))
         if path == "history":
             return [x.name for x in sorted((x for x in LOG.glob("*") if x.is_dir()), key=lambda x: x.stat().st_mtime_ns, reverse=True)[:100]]
         if path == "details":
@@ -249,7 +273,7 @@ def api(path, data):
                        state={"pause": "Pause requested" if job["hardware"] else "Paused",
                               "resume": "Running", "abort": "Stopping"}[path])
             record(LOG/job["id"], event=path)
-            return job.copy()
+            return status()
         require(not job["busy"], "Queue active")
         if path == "scan":
             return inventory()

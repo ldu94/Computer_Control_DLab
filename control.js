@@ -491,6 +491,7 @@ async function startQueue(kind, hardware, snapshot) {
     };
     displayJob = currentJob.id;
     log('Queued ' + currentJob.id);
+    wakePoll();
     showStatus()
   } catch (e) {
     report(e)
@@ -587,13 +588,115 @@ function eventPage() {
     '<pre>' + esc(events.join('\n')) + '</pre>'
 }
 
+let monitorOpen = false,
+  monitorPosition = null,
+  clockFrame, wakePoll = () => {};
+
+function toggleMonitor() {
+  monitorOpen = !monitorOpen
+}
+
+function mountMonitor() {
+  $('variableMonitor')?.remove();
+  if (!monitorOpen) return;
+  const pane = document.createElement('section');
+  pane.id = 'variableMonitor';
+  pane.innerHTML = '<div id="variableGrip">' + tr('Live variables') +
+    '<b class="space"></b><button aria-label="' + tr('Close') + '">×</button></div>' +
+    '<div id="runLine"></div><div id="runValues"></div><div id="runLog"></div>';
+  document.body.append(pane);
+  pane.querySelector('button').onclick = () => act(toggleMonitor);
+  windowDrag(pane, $('variableGrip'), monitorPosition, xy => monitorPosition = xy)
+}
+
+function updateMonitor(j) {
+  const pane = $('variableMonitor');
+  if (!pane) return;
+  const key = JSON.stringify([j.id, j.shot, j.state]);
+  if (pane.dataset.key === key) return;
+  pane.dataset.key = key;
+  const entries = j.recent || [];
+  $('runLine').textContent = tr(j.state || 'Idle') + (j.shot ? ' · ' + tr('Shot') + ' ' + j.shot + ' · ' + tr(
+    'Iteration') + ' ' + (j.iteration + 1) + ' / ' + (j.iterations ?? plan?.count ?? '—') : '');
+  const values = Object.entries(j.values || {});
+  const format = (k, v) => esc(v) + (j.units?.[k] ? ' ' + esc(j.units[k]) : '');
+  $('runValues').innerHTML = values.length ? values.map(([k, v]) => '<div><span>' + esc(k) +
+    '</span><strong>' + format(k, v) + '</strong></div>').join('') : '<p>' + tr(j.shot ?
+    'No variables in this run' : 'Waiting for a run') + '</p>';
+  $('runLog').innerHTML = entries.length ? table([j.observed ? tr('Seen UTC') : 'UTC', tr('Shot'), tr(
+    'Iteration'), tr('Variables')], entries.slice().reverse().map(e => [
+    esc(e.time.slice(11, 23)), e.shot, e.iteration + 1, Object.entries(e.values).map(([k, v]) => esc(
+      k) + ' = ' + format(k, v)).join(' · ') || '—'
+  ])) : ''
+}
+
+// The transport clock is independent of the editor cursor. Interpolate only
+// between recent server samples. The driver offers no device playhead.
+let lastClock = {};
+
+function runClock(j) {
+  cancelAnimationFrame(clockFrame);
+  const out = $('clockText');
+  if (!out) return;
+  const index = j.busy && Number.isInteger(j.iteration) ? j.iteration : plan.index;
+  $('iterationClock').textContent = (index + 1) + ' / ' + (j.busy && j.iterations || plan.count);
+  $('clockMode').textContent = tr(!j.busy ? 'Cursor' : j.hardware || j.retain ? 'Host elapsed' : 'Shot time');
+  if (!j.busy) {
+    out.textContent = timecode(cursorUs);
+    return
+  }
+  const anchor = performance.now();
+  if (lastClock.id !== j.id || lastClock.shot !== j.shot) lastClock = {
+    id: j.id,
+    shot: j.shot,
+    us: 0
+  };
+  const free = j.hardware || j.retain;
+
+  function tick() {
+    const elapsed = j.elapsed_us ?? Math.round((j.fraction || 0) * (j.duration_us || plan.total));
+    const dt = performance.now() - anchor;
+    const running = j.timing && (!j.pause || j.hardware);
+    const advance = running && (serverToken || j.retain) ? Math.round(Math.min(dt, serverToken ? 350 :
+      Infinity) * 1000) : 0;
+    lastClock.us = Math.max(lastClock.us, Math.min(free ? Infinity : j.duration_us || plan.total, elapsed +
+      advance));
+    out.textContent = timecode(lastClock.us);
+    if (running && (serverToken ? dt < 350 : j.retain)) clockFrame = requestAnimationFrame(tick)
+  }
+  tick()
+}
+
+// The previous server can remain online during a simulation. Its status
+// only reports the latest shot, so mark timestamps as browser observations.
+let observed = {};
+
+function olderServerStatus(j) {
+  if (!serverToken || !j.shot || j.recent) return;
+  if (observed.id !== j.id) observed = {
+    id: j.id,
+    rows: []
+  };
+  if (observed.rows.at(-1)?.shot !== j.shot) {
+    observed.rows.push({
+      shot: j.shot,
+      iteration: j.iteration,
+      values: j.values,
+      time: new Date().toISOString()
+    });
+    if (observed.rows.length > 32) observed.rows.shift()
+  }
+  j.observed = true;
+  j.recent = observed.rows;
+  j.timing = !!j.step && !j.hardware && !j.retain
+}
+
 function showStatus() {
   updateTransport();
   const j = currentJob;
-  if ($('iterationClock') && plan) {
-    const index = j.busy && Number.isInteger(j.iteration) ? j.iteration : plan.index;
-    $('iterationClock').textContent = (index + 1) + ' / ' + plan.count
-  }
+  olderServerStatus(j);
+  updateMonitor(j);
+  runClock(j);
   $('mode').textContent = !serverToken ? 'Local simulation' : j.busy && j.hardware ? 'LIVE · ' + j.state :
     access ? 'Hardware ready · ' + serialPort : 'Simulation · local server';
   localize($('mode'));
@@ -615,13 +718,20 @@ function showStatus() {
 
 function initService() {
   if (!serverToken) return;
+  let timeout;
+
+  function schedule(ms) {
+    clearTimeout(timeout);
+    timeout = setTimeout(poll, ms)
+  }
+  wakePoll = () => schedule(10);
   async function poll() {
     try {
       const previous = currentJob;
       const j = await api('status', {
         key: access
       });
-      if (previous !== currentJob || submitting) return setTimeout(poll, 150);
+      if (previous !== currentJob || submitting) return schedule(75);
       if (!j.connected && access && !j.busy) {
         access = '';
         if (page === 9 || page === 10 || page === 1) render()
@@ -637,7 +747,7 @@ function initService() {
       $('mode').textContent = 'Server unavailable · verify rack';
       access = ''
     }
-    setTimeout(poll, currentJob.busy ? 150 : 1000)
+    schedule(currentJob.busy ? 100 : 1000)
   }
   scan().then(poll)
 }

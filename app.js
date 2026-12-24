@@ -706,7 +706,8 @@ function openScope(at = cursorUs, preferRF = false) {
 
 function timeBar() {
   if (!plan) return '';
-  return '<div class="timeBar"><div class="transportClock"><div><small>' + tr('Cursor') +
+  return '<div class="timeBar"><div class="transportClock"><div><small><span id="clockMode">' + tr('Cursor') +
+    '</span>' +
     ' · HH:MM:SS:ms:µs:ns</small><output id="clockText"></output></div><div><small>' + tr('Iteration') +
     '</small><output id="iterationClock"></output></div></div>' +
     '<input id="timeSeek" type="range" min="0" max="' + plan.total + '" step="0.001" aria-label="Cursor">' +
@@ -716,7 +717,8 @@ function timeBar() {
       'Follow simulation') + '</label>' +
     btn('Time zoom', () => openScope(cursorUs), '', !p.channels.some(c => !fields(c.type).includes(
       'Command'))) +
-    btn('Channel values', () => valuesOpen = !valuesOpen, valuesOpen ? 'blue' : '') + '</div>' +
+    btn('Live variables', toggleMonitor, monitorOpen ? 'blue' : '') + btn('Channel values', () =>
+      valuesOpen = !valuesOpen, valuesOpen ? 'blue' : '') + '</div>' +
     (valuesOpen ? '<section id="valueWindow"><div id="valueGrip">' + tr('Channel values') +
       '<b class="space"></b>' + (p.channels.some(c => ['RWG', 'DDS'].includes(c.type)) ? btn('RF voltages',
         voltageSettings) : '') + btn('×', () =>
@@ -732,7 +734,7 @@ function paintTime(t, manual = false) {
   cursorUs = Math.max(0, Math.min(plan.total, Math.round(t * 1000) / 1000));
   const point = inspectTime(plan, cursorUs);
   const step = plan.steps.find(s => s.id === point.step);
-  $('clockText').textContent = timecode(cursorUs);
+  if (!currentJob.busy) $('clockText').textContent = timecode(cursorUs);
   $('timeSeek').value = cursorUs;
   if (document.activeElement !== $('timeNumber')) $('timeNumber').value = cursorUs;
   const table = document.querySelector('.timeline');
@@ -772,26 +774,28 @@ function initTime() {
     matrix.onpointermove = seek;
     matrix.onlostpointercapture = () => matrix.onpointermove = null
   };
-  const w = $('valueWindow');
-  if (w) {
-    const place = (x, y) => {
-      windowPos = [Math.max(0, Math.min(x, innerWidth - w.offsetWidth)), Math.max(0, Math.min(y,
-        innerHeight - w.offsetHeight))];
-      w.style.left = windowPos[0] + 'px';
-      w.style.top = windowPos[1] + 'px'
-    };
-    if (windowPos) place(...windowPos);
-    $('valueGrip').onpointerdown = e => {
-      if (e.target.closest('button')) return;
-      const grip = e.currentTarget,
-        dx = e.clientX - w.offsetLeft,
-        dy = e.clientY - w.offsetTop;
-      grip.setPointerCapture(e.pointerId);
-      grip.onpointermove = ev => place(ev.clientX - dx, ev.clientY - dy);
-      grip.onlostpointercapture = () => grip.onpointermove = null
-    }
-  }
+  if ($('valueWindow')) windowDrag($('valueWindow'), $('valueGrip'), windowPos, xy => windowPos = xy);
   paintTime(cursorUs)
+}
+
+function windowDrag(w, gripElement, position, savePosition) {
+  const place = (x, y) => {
+    const xy = [Math.max(0, Math.min(x, innerWidth - w.offsetWidth)), Math.max(0, Math.min(y,
+      innerHeight - w.offsetHeight))];
+    savePosition(xy);
+    w.style.left = xy[0] + 'px';
+    w.style.top = xy[1] + 'px'
+  };
+  if (position) place(...position);
+  gripElement.onpointerdown = e => {
+    if (e.target.closest('button')) return;
+    const grip = e.currentTarget,
+      dx = e.clientX - w.offsetLeft,
+      dy = e.clientY - w.offsetTop;
+    grip.setPointerCapture(e.pointerId);
+    grip.onpointermove = ev => place(ev.clientX - dx, ev.clientY - dy);
+    grip.onlostpointercapture = () => grip.onpointermove = null
+  }
 }
 
 function stepMenu(i) {
@@ -1545,7 +1549,10 @@ function simulate(kind, snapshot) {
     loop,
     done: 0,
     count: plans.length,
-    iteration: plans[0].index
+    iteration: plans[0].index,
+    iterations: plans[0].count,
+    recent: [],
+    units: Object.fromEntries((snapshot?.sequence || p).vars.map(v => [v.name, v.unit || '']))
   };
   activeTransport = {
     id: currentJob.id,
@@ -1553,6 +1560,22 @@ function simulate(kind, snapshot) {
   };
   displayJob = currentJob.id;
   log('Simulation started');
+
+  function startShot(j, q) {
+    const entry = {
+      shot: j.done + 1,
+      iteration: q.index,
+      values: q.variables,
+      duration_us: q.total,
+      time: new Date().toISOString()
+    };
+    Object.assign(j, entry, {
+      elapsed_us: 0,
+      timing: true
+    });
+    j.recent = [...j.recent.slice(-31), entry]
+  }
+  startShot(currentJob, plans[0]);
   if (snapshot?.retain) {
     currentJob.retain = true;
     currentJob.state = 'Holding';
@@ -1565,11 +1588,13 @@ function simulate(kind, snapshot) {
     if (!j.pause) elapsed += now - last;
     last = now;
     if (j.pause || elapsed < 0) return;
-    j.iteration = q.index;
+    if (!j.timing) startShot(j, q);
+    j.elapsed_us = Math.min(q.total, Math.round(elapsed * 1000));
     j.step = q.steps.find(s => s.end > elapsed * 1000)?.id;
     j.fraction = Math.min(1, elapsed * 1000 / q.total);
     if (j.fraction === 1) {
       if (!loop || !j.done) log('Simulated iteration ' + q.index);
+      j.timing = false;
       j.done++;
       j.fraction = 0;
       elapsed = -gap;
@@ -1673,7 +1698,8 @@ function render() {
       'Simulate', transport())) + btn('Tools ▾', () => menu('Tools', btn('Hardware Manager (F10)', () => go(
       9)) + btn(
       'Run Manager', () => go(10)) + btn('Channel manager', () => go(7)) + btn(
-      'Pulse editor', () => go(6)) + btn('Event log', () => go(8)))) + btn('Undo', () => undo(historyList,
+      'Pulse editor', () => go(6)) + btn('Live variables', toggleMonitor) + btn('Event log', () => go(8)))) +
+    btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
     btn('Save', save) + btn(language === 'en' ? 'Language ▾' : '语言 ▾', () => menu('Language / 语言',
       ['en', 'zh-CN'].map(code => btn(code === 'en' ? 'English' : '简体中文', () => setLanguage(code),
@@ -1715,6 +1741,7 @@ function render() {
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + transport();
   for (const id of ['menu', 'tabs', 'main', 'foot']) localize($(id));
   initTime();
+  mountMonitor();
   showStatus()
 }
 document.onkeydown = e => {
