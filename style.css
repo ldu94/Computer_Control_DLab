@@ -1992,3 +1992,17 @@ aside .line label {
 
 #scopeMeasured svg { display:block; width:100%; height:110px; background:#10161e }
 #scopeHelp { margin-bottom:10px }
+
+.transportClock {
+  display:flex; align-items:center; padding:5px 12px; gap:12px;
+  background:#0b1119; border:1px solid #354454; border-radius:4px;
+  box-shadow:inset 0 2px 4px #0008,0 1px #ffffff09;
+}
+.transportClock div+div { border-left:1px solid #394552; padding-left:12px; min-width:70px }
+.transportClock small { display:block; font:10px/13px ui-monospace,monospace; letter-spacing:1px; color:#91a6bb }
+.transportClock #clockText,.transportClock #iterationClock {
+  display:block; font:500 21px/25px 'SF Mono',Consolas,monospace;
+  color:#7ed7ff; font-variant-numeric:tabular-nums;
+}
+.transportClock #iterationClock { color:#e2edf7; font-size:17px }
+@media(max-width:1150px){.timeBar {flex-wrap:wrap} .transportClock #clockText {font-size:17px}}

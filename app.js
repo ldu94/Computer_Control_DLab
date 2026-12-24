@@ -343,10 +343,17 @@ let cursorUs = 0,
   windowPos = null,
   followTime = false;
 
+function timecode(t) {
+  const two = n => String(n).padStart(2, '0'),
+    three = n => String(n).padStart(3, '0');
+  return [two(Math.floor(t / 36e8)), two(Math.floor(t / 6e7) % 60), two(Math.floor(t / 1e6) % 60), three(Math
+    .floor(t / 1000) % 1000), three(Math.floor(t) % 1000), three(Math.round(t * 1000) % 1000)].join(':')
+}
+
 function clockText(t) {
   const digits = n => String(n).padStart(3, '0');
-  return Math.floor(t / 1e6) + ' s  ' + digits(Math.floor(t / 1000) % 1000) + ' ms  ' + digits(t % 1000) +
-    ' µs'
+  return Math.floor(t / 1e6) + ' s  ' + digits(Math.floor(t / 1000) % 1000) + ' ms  ' + digits(Math.floor(t) %
+    1000) + ' µs' + (Number.isInteger(t) ? '' : '  ' + digits(Math.round(t * 1000) % 1000) + ' ns')
 }
 
 function voltageSettings() {
@@ -382,8 +389,9 @@ function displayVoltage(c, r) {
   const volts = voltageReadout(c, r);
   if (!volts) return '<small>' + tr('Uncalibrated') + '</small>';
   if (!volts.length) return '—';
-  const rf = ['DDS', 'RWG'].includes(c.type);
-  return '<span class="volts">' + volts.map(v => (rf ? '≈ ' : '') + Number(v.toPrecision(7)) + (rf ? ' Vpp' :
+  const rf = c.type === 'DDS';
+  return '<span class="volts">' + volts.map(v => (rf || c.type === 'RWG' ? '≈ ' : '') + Number(v.toPrecision(
+    7)) + (rf ? ' Vpp' :
     ' V')).join('<br>') + '</span>'
 }
 
@@ -393,8 +401,7 @@ function channelValues(point) {
     const c = p.channels.find(x => x.id === r.id),
       v = r.values;
     let value;
-    if (r.tones) value = r.tones.map(([offset, a, d]) => fmt(v.MHz + offset) + ' MHz · ' + fmt(a) +
-      ' FS · ' + fmt(d) + '°').join('<br>');
+    if (c.type === 'RWG') value = fmt(r.sampleFS) + ' FS · ' + tr('Modeled sample');
     else if ('TTL' in v) value = 'TTL';
     else if ('Command' in v) value = tr('Command only') + ' · ' + esc(v.Command || '—');
     else if ('V' in v) value = tr('Analog');
@@ -427,8 +434,10 @@ function outputStep(i) {
   const blocked = point.out.some(r => r.override) || plan.triggers.some(t => t.issues.length);
   menu(tr('Output timestep') + ' · ' + userLabel(step.name),
     '<p>' + tr('Final values immediately before') + ' ' + clockText(step.end) + ' · ' + tr('Iteration') +
-    ' ' + plan.index + '</p>' +
-    '<div class="valuesTable">' + channelValues(point) + '</div><p>' + tr(
+    ' ' + (plan.index + 1) + ' / ' + plan.count + '</p>' +
+    (point.out.some(r => r.type === 'RWG') ? '<p>' + tr(
+        'RWG shows the modeled end sample. Output starts a new shot with the final tone settings.') +
+      '</p>' : '') + '<div class="valuesTable">' + channelValues(point) + '</div><p>' + tr(
       'Commands are excluded. Timed output requests idle after the hold.') + '</p>' +
     (blocked ? '<p class="ttlNotice">' + tr('Release overrides and resolve trigger warnings first.') +
       '</p>' : '') +
@@ -436,7 +445,7 @@ function outputStep(i) {
       'Output forever · until Stop') + '</label>' +
     '<p id="retainNote" class="ttlNotice" hidden>' + tr(
       'No timer. Closing the browser does not stop the server. Stop requests idle. Verify the outputs independently.'
-      ) + '</p>' +
+    ) + '</p>' +
     line(lab('Hold duration (ms)',
         '<input id="holdMs" type="number" min="0.5" max="8000" step="0.001" value="1000">'),
       btn('Simulate hold', () => send(false), 'blue', !available || currentJob.busy),
@@ -474,7 +483,7 @@ function openScope(at = cursorUs, preferRF = false) {
     tr('Show cycles') + '</button>' +
     '<button id="fitTime">' + tr('Fit sequence') + '</button><button id="resetTime">' + tr('Reset zoom') +
     '</button>' +
-    '<b class="space"></b><select id="phaseModel"><option>' + tr('Phase carry · model') +
+    '<b class="space"></b><select id="phaseModel"><option>' + tr('Configured phase references') +
     '</option><option>' +
     tr('Restart each step · simulation') + '</option></select></div>' +
     '<div id="scopePlot"></div><div id="scopeStats"></div><p id="scopeHelp"></p>' +
@@ -591,7 +600,7 @@ function openScope(at = cursorUs, preferRF = false) {
     const jump = near.length === 2 ? near[1].value(origin) - near[0].value(origin) : null;
     const delta = near.length === 2 && near.every(r => r.phase && r.bound(origin) > 0) ? near[1].phase(
       origin) - near[0].phase(
-        origin) : null;
+      origin) : null;
     const phase = delta === null ? '' : '  ·  Δφ ' + Number((delta - 360 * Math.round(delta / 360)).toFixed(
       5)) + '°';
     $('scopeStats').textContent = tr('Reference') + ' ' + clockText(origin) + '  ·  ' + tr('Span') + ' ' +
@@ -697,9 +706,12 @@ function openScope(at = cursorUs, preferRF = false) {
 
 function timeBar() {
   if (!plan) return '';
-  return '<div class="timeBar"><b>' + tr('Cursor') + '</b><output id="clockText"></output>' +
-    '<input id="timeSeek" type="range" min="0" max="' + plan.total + '" step="1" aria-label="Cursor">' +
-    '<input id="timeNumber" type="number" min="0" max="' + plan.total + '" aria-label="Time (µs)"> µs' +
+  return '<div class="timeBar"><div class="transportClock"><div><small>' + tr('Cursor') +
+    ' · HH:MM:SS:ms:µs:ns</small><output id="clockText"></output></div><div><small>' + tr('Iteration') +
+    '</small><output id="iterationClock"></output></div></div>' +
+    '<input id="timeSeek" type="range" min="0" max="' + plan.total + '" step="0.001" aria-label="Cursor">' +
+    '<input id="timeNumber" type="number" step="0.001" min="0" max="' + plan.total +
+    '" aria-label="Time (µs)"> µs' +
     '<label><input type="checkbox" id="followTime" ' + (followTime ? 'checked' : '') + '>' + tr(
       'Follow simulation') + '</label>' +
     btn('Time zoom', () => openScope(cursorUs), '', !p.channels.some(c => !fields(c.type).includes(
@@ -717,10 +729,10 @@ function paintTime(t, manual = false) {
     followTime = false;
     $('followTime').checked = false
   }
-  cursorUs = Math.max(0, Math.min(plan.total, Math.round(t)));
+  cursorUs = Math.max(0, Math.min(plan.total, Math.round(t * 1000) / 1000));
   const point = inspectTime(plan, cursorUs);
   const step = plan.steps.find(s => s.id === point.step);
-  $('clockText').textContent = clockText(cursorUs);
+  $('clockText').textContent = timecode(cursorUs);
   $('timeSeek').value = cursorUs;
   if (document.activeElement !== $('timeNumber')) $('timeNumber').value = cursorUs;
   const table = document.querySelector('.timeline');
@@ -731,7 +743,8 @@ function paintTime(t, manual = false) {
     table.dataset.cursor = col
   }
   table.style.setProperty('--cursor', 100 * (cursorUs - step.start) / step.us + '%');
-  if ($('valueBody')) $('valueBody').innerHTML = '<div class="readTime">' + clockText(cursorUs) + ' · ' +
+  if ($('valueBody')) $('valueBody').innerHTML = '<div class="readTime">' + clockText(cursorUs) + ' · ' + tr(
+      'Iteration') + ' ' + (plan.index + 1) + ' · ' +
     userLabel(step.name) + '</div>' + channelValues(point)
 }
 
@@ -1036,7 +1049,8 @@ function inspector() {
       userLabel(c.name) + '</h2><p>' + esc(
         c
         .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + (rackable(c) ? slotButton(c,
-        s) : '') + (c.type === 'RWG' || c.cells[s.id].rack ? '' : cellEdit(c, c.cells[s.id])) +
+        s) : '') + (c.type === 'DDS' ? '<p>' + tr(ddsHint) + '</p>' : '') + (c.type === 'RWG' || c.cells[s.id]
+        .rack ? '' : cellEdit(c, c.cells[s.id])) +
       line(btn('Copy across', () => {
         if (confirm(tr('Replace all steps on this channel?')))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
@@ -1090,10 +1104,12 @@ function laneValue(c, k, i) {
 // amplitude bounds on a common scale, with RF detail available in the rack.
 function rfSummary(r) {
   if (!r) return '—';
+  if (!r.tones && r.values.Amplitude[2] === 'Hold' && r.values.Amplitude[0] === 0) return tr('Off');
   if (r.tones?.length > 1) return r.tones.length + ' tones · Σ ' +
     +r.tones.reduce((a, t) => a + t[1], 0).toPrecision(5) + ' FS';
   const freq = r.values.MHz;
-  return freq[2] === 'Hold' ? +freq[0].toPrecision(7) + ' MHz' : 'Frequency sweep'
+  return freq[2] === 'Hold' ? +freq[0].toPrecision(7) + ' MHz' + (r.phaseRef ? ' · ' + tr(r.phaseRef ===
+    'step' ? 'Timestep start' : 'Sequence start') : '') : 'Frequency sweep'
 }
 
 const rfCache = new WeakMap();
@@ -1494,7 +1510,8 @@ function waves() {
       () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active. Graph shows forced output.' :
       ' · Right-click a number to link a variable. Time axis follows timestep durations.') +
     '</p><p>↳ follows the previous enabled endpoint. Type a value to override. Clear a start field to follow again. Pulses return to their start value.</p>' +
-    envelopeStack(c, fs) + table(['Timestep', 'Slot', 'Duration (ms)', 'Shape', key +
+    (t === 'DDS' ? '<p>' + tr(ddsHint) + '</p>' : '') + envelopeStack(c, fs) + table(['Timestep', 'Slot',
+      'Duration (ms)', 'Shape', key +
       ' start', key + ' end / peak', 'Parameter', 'Preview'
     ], p.steps.map((s, i) => {
       let v = c.cells[s.id][key];
@@ -1693,7 +1710,8 @@ function render() {
   $('foot').innerHTML = '<span id="state" class="status">' + (plan ? 'Ready · ' + plan.total / 1000 + ' ms' :
       (err ? 'Check inputs' : 'Empty sequence')) +
     '</span><progress id="progress" max="1" value="0"></progress><b class="space"></b>' +
-    p.channels.filter(c => c.override).length + ' overrides · Iteration ' + input(p.iteration, v => p
+    p.channels.filter(c => c.override).length + ' overrides · ' + tr('List index (0-based)') + ' ' + input(p
+      .iteration, v => p
       .iteration = Number(v)) + ' / ' + (plan ? plan.count - 1 : '—') + transport();
   for (const id of ['menu', 'tabs', 'main', 'foot']) localize($(id));
   initTime();

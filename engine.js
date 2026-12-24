@@ -3,9 +3,14 @@ const types = ['Digital', 'Analog', 'DDS', 'RWG', 'GPIB', 'RS232'];
 const fields = t => t === 'Analog' ? ['V'] : ['DDS', 'RWG'].includes(t) ? ['Amplitude', 'MHz', 'Phase °'] :
   t === 'Digital' ? ['TTL'] : ['Command'];
 
-function blank(t, mode = 'Continue') {
+function blank(t, mode = t === 'RWG' ? 'Hold' : 'Continue') {
   return Object.fromEntries(fields(t).map(k => [k, t === 'Digital' ? 0 : k === 'Command' ? '' : [initialValue(
     k), initialValue(k), mode]]))
+}
+
+function isRwgOff(cell) {
+  return !cell.rack && !cell.phaseRef && fields('RWG').every(k => cell[k][2] === 'Hold' && cell[k][0] ===
+    initialValue(k))
 }
 
 function example() {
@@ -407,7 +412,7 @@ function compile(p, index = p.iteration, review = false) {
         if (k === 'MHz') check(Math.min(a, b) > 0, 'Frequency must be positive');
         values[k] = wave
       }
-      // A completely continued RWG cell retains the whole tone bank.
+      // Preserve inherited banks in older saved sequences.
       let tones;
       if (c.type === 'RWG' && !c.override) {
         const last = endpoints.get(c);
@@ -425,7 +430,27 @@ function compile(p, index = p.iteration, review = false) {
         } else if (fields('RWG').every(k => cell[k][2] === 'Continue')) tones = last.tones;
         if (end === s.end) last.tones = tones
       }
+      // The adapter accepts a phase offset on a running carrier. Convert once
+      // per timestep, including when a TTL edge subdivides the frame.
+      let reference;
+      if (c.type === 'RWG' && !c.override && ['sine', 'hold'].includes(cell.rack?.kind ?? 'hold') &&
+        fields('RWG').every(k => cell[k][2] === 'Hold')) {
+        const ref = cell.phaseRef ?? 'sequence';
+        check(['sequence', 'step'].includes(ref), 'Invalid phase reference');
+        const phase = values['Phase °'][0];
+        reference = {
+          phaseRef: ref,
+          phaseInput: phase,
+          off: isRwgOff(cell)
+        };
+        if (ref === 'step') {
+          const freq = rwgWords(values.MHz[0], 0, 0, 0).mhz;
+          const offset = phase - 360 * ((s.start * freq) % 1);
+          values['Phase °'] = [offset, offset, 'Hold']
+        }
+      }
       out.push({
+        ...reference,
         ...(tones ? {
           tones
         } : {}),
@@ -448,6 +473,20 @@ function compile(p, index = p.iteration, review = false) {
       out
     }
   });
+  // Muted slots have no frequency requirement. Keep the physical carrier
+  // fixed even if the first explicit waveform comes after a silent step.
+  for (const [j, c] of p.channels.entries()) {
+    if (c.type !== 'RWG') continue;
+    const muted = r => !r.tones && r.values.Amplitude[2] === 'Hold' && r.values.Amplitude[0] === 0;
+    const active = frames.find(f => !muted(f.out[j]));
+    if (!active) continue;
+    const carrier = active.out[j].values.MHz[0];
+    for (const f of frames) {
+      const r = f.out[j];
+      if (r.off)
+        r.values.MHz = [carrier, carrier, 'Hold']
+    }
+  }
   return {
     name: p.name,
     variables,
@@ -623,16 +662,29 @@ function cycleTones(text, fundamental) {
 
 // Normal inspection is right-continuous. Step output uses the incoming side
 // of a boundary for digital values and the exact endpoint for envelopes.
+const samplesByPlan = new WeakMap();
+
+function rwgSample(plan, j, step, t) {
+  if (!samplesByPlan.has(plan)) samplesByPlan.set(plan, new Map());
+  const channels = samplesByPlan.get(plan);
+  if (!channels.has(j)) channels.set(j, new Map(timeSegments(plan, j, true, true).map(seg => [seg.step,
+    seg])));
+  return channels.get(j).get(step).value(t)
+}
+
 function inspectTime(plan, us, before = false) {
-  if (!Number.isSafeInteger(us) || us < 0 || us > plan.total) throw Error('Time outside sequence');
+  if (!Number.isFinite(us) || us < 0 || us > plan.total) throw Error('Time outside sequence');
   const left = us > 0 && (before || us === plan.total);
   const f = plan.frames.find(frame => left ? frame.end >= us : frame.end > us);
   const x = (us - f.origin) / f.span;
   return {
     step: f.step,
     us,
-    out: f.out.map(r => ({
+    out: f.out.map((r, j) => ({
       ...r,
+      ...(r.type === 'RWG' ? {
+        sampleFS: rwgSample(plan, j, f.step, us)
+      } : {}),
       values: Object.fromEntries(
         Object.entries(r.values).map(([key, v]) => [key, Array.isArray(v) ? sample(v, x) : v]))
     }))
@@ -696,9 +748,9 @@ function voltageReadout(channel, row) {
     v = row.values;
   if (channel.type === 'Analog') return [v.V];
   if (!['DDS', 'RWG'].includes(channel.type)) return [];
-  const levels = row.tones ? row.tones.map(t => t[1]) : [v.Amplitude];
+
   if (!Number.isFinite(cal.fullScale) || cal.fullScale <= 0) return null;
-  return levels.map(a => a * cal.fullScale)
+  return channel.type === 'RWG' ? [row.sampleFS * cal.fullScale / 2] : [v.Amplitude * cal.fullScale]
 }
 
 // A delayed copy of the resolved pulse. A merged pulse stays active until
@@ -808,7 +860,14 @@ function timeSegments(plan, j, carry, programmed = false) {
       r.tones ? a : v.Amplitude[0], r.tones ? d : v['Phase °'][0])) : null;
     row.programmed = !!words;
     if (fixed && tones.length === 1) row.singleMHz = words ? words[0].mhz : v.MHz[0] + tones[0][0];
-    const seeds = tones.map((_, i) => carry ? (phase[i] ?? 0) : 0);
+    const seeds = tones.map((_, i) => {
+      if (!carry) return 0;
+      if (!r.phaseRef) return phase[i] ?? 0;
+      if (words) return (start * words[i].mhz) % 1;
+      return r.phaseRef === 'step' ? 0 : (start * v.MHz[0]) % 1
+    });
+    const offsetAt = x => words ? words[0].degrees : r.tones ? tones[0][2] : r.phaseInput ?? sample(v[
+      'Phase °'], x);
     const cycles = (x, i) => seeds[i] + span * (words ? x * words[i].mhz : frequencyArea(v.MHz, x) + x *
       tones[i][0]);
     const freq = v.MHz;
@@ -820,14 +879,12 @@ function timeSegments(plan, j, carry, programmed = false) {
       span);
     if (tones.length === 1) row.phase = t => {
       const x = (t - start) / span;
-      return cycles(x, 0) % 1 * 360 + (words ? words[0].degrees : r.tones ? tones[0][2] : sample(v[
-        'Phase °'], x))
+      return cycles(x, 0) % 1 * 360 + offsetAt(x)
     };
     row.value = t => {
       const x = (t - start) / span;
       return tones.reduce((sum, [off, a, d], i) => {
-        const angle = cycles(x, i) % 1 + (words ? words[i].degrees : r.tones ? d : sample(v['Phase °'],
-          x)) / 360;
+        const angle = cycles(x, i) % 1 + (words ? words[i].degrees : r.tones ? d : offsetAt(x)) / 360;
         return sum + (words ? words[i].amplitude : r.tones ? a : sample(v.Amplitude, x)) * Math.sin(2 *
           Math.PI * angle)
       }, 0)

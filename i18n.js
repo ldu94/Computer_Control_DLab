@@ -290,7 +290,21 @@ Scope CSV|示波器 CSV
 Capture|实测波形
 Residual|残差
 Zoom to the capture|请缩放至采集范围
-Phase carry · model|相位延续模型
+Configured phase references|按设定的相位参考
+Phase reference|相位参考
+Sequence start|序列起点
+Timestep start|时间步起点
+Phase is an offset from the oscillator running since sequence start. Continue keeps the last amplitude, frequency and phase offset. It never replays a ramp or resets the oscillator.|相位为相对于从序列起点连续运行的振荡器的偏移。延续会保持上一时间步结束时的振幅、频率和相位偏移，不会重播曲线或重置振荡器。
+Phase is set at this timestep’s first sample. This can cause a phase jump.|相位以本时间步的第一个采样点为准，可能发生相位跳变。
+Phase is specified at sequence time zero. Equal frequency and phase give a continuous sine across steps.|相位以序列零时刻为准。相邻时间步的频率与相位相同时，正弦波保持连续。
+Off|关闭
+Mute RF|关闭射频
+RF muted for this timestep.|此时间步关闭射频。
+Legacy inheritance|旧版继承
+Legacy inheritance keeps the previous RF settings. Select Off or a waveform to replace it.|旧版序列继承前一步的射频设置。选择关闭或新波形即可替换。
+Modeled sample|模拟瞬时值
+List index (0-based)|列表索引（从 0 开始）
+RWG shows the modeled end sample. Output starts a new shot with the final tone settings.|RWG 显示模拟的末端瞬时值。输出时使用最终的音调参数开始新一轮运行。
 Restart each step · simulation|每步重置相位（仿真）
 Simulation only|仅仿真
 RWG register model · phase unverified|RWG 寄存器模型 · 相位未经实测验证

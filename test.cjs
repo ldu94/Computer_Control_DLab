@@ -146,7 +146,7 @@ seq.channels = ['RWG', 'DDS', 'Analog', 'Digital'].map((type, i) => ({
   type,
   name: type,
   port: type,
-  cells: Object.fromEntries(seq.steps.map(s => [s.id, blank(type)]))
+  cells: Object.fromEntries(seq.steps.map(s => [s.id, blank(type, "Continue")]))
 }));
 seq.vars = [{
   name: 'level',
@@ -208,9 +208,12 @@ bank.test.rack = {
 };
 bank.test.MHz = [100, 100, 'Hold'];
 bank.test['Phase °'] = [0, 0, 'Hold'];
-bank.next = blank('RWG');
+bank.next = blank('RWG', 'Continue'); // legacy saved sequence
 let compiled = compile(synth);
 assert.equal(compiled.frames[0].out[0].tones.length, 2);
+const bankSample = require('node:vm').runInNewContext(require('fs').readFileSync(__dirname + '/engine.js',
+  'utf8') + ';inspectTime');
+assert.ok(Math.abs(bankSample(compiled, 0).out[0].sampleFS - .02) < .000002);
 assert.equal(compiled.frames[1].out[0].tones[1][2], 90);
 bank.next.Amplitude = [0, 0, 'Hold'];
 assert.equal(compile(synth).frames[1].out[0].tones, undefined);
@@ -450,11 +453,8 @@ assert.equal(voltageReadout({
     fullScale: 2
   }
 }, {
-  tones: [
-    [0, .1, 0],
-    [1, .2, 0]
-  ]
-}).join(','), '0.2,0.4');
+  sampleFS: -.123
+})[0], -.123);
 
 const {
   timeSegments,
@@ -468,13 +468,35 @@ scopeShot.steps.push({
   id: 'second'
 });
 scopeShot.channels[0].cells.test.MHz = [100.25, 100.25, 'Hold'];
-scopeShot.channels[0].cells.second = blank('RWG');
+const cells = scopeShot.channels[0].cells;
+cells.second = blank('RWG');
+assert.equal(inspectTime(compile(scopeShot), 1).out[0].sampleFS, 0);
+cells.second = structuredClone(cells.test);
+cells.second.rack = {
+  kind: 'sine',
+  name: 'Second sine'
+};
 const carried = timeSegments(compile(scopeShot), 0, true),
   reset = timeSegments(compile(scopeShot), 0, false);
 assert.ok(Math.abs(carried[0].value(1) - carried[1].value(1)) < 1e-10);
 assert.ok(Math.abs(reset[0].value(1) - reset[1].value(1) - .05) < 1e-10);
 assert.equal(carried[1].phase(1), 90);
 assert.equal(reset[1].phase(1), 0);
+cells.second.phaseRef = 'step';
+const local = compile(scopeShot);
+assert.ok(inspectTime(local, .002).out[0].sampleFS > .047);
+assert.ok(Math.abs(inspectTime(local, 1).out[0].sampleFS) < 1e-6);
+assert.ok(inspectTime(local, 1, true).out[0].sampleFS > .049);
+assert.ok(Math.abs(local.frames[1].out[0].values['Phase °'][0] + 90) < .001);
+cells.test.MHz = [99, 99, 'Hold'];
+cells.second.phaseRef = 'sequence';
+assert.equal(timeSegments(compile(scopeShot), 0, true)[1].phase(1), 90);
+scopeShot.channels[0].type = 'DDS';
+cells.test.MHz = [100.25, 100.25, 'Hold'];
+cells.second = blank('DDS');
+const oscillator = timeSegments(compile(scopeShot), 0, true);
+assert.equal(oscillator[1].phase(1), 90);
+assert.equal(oscillator[1].value(1), oscillator[0].value(1));
 assert.equal(frequencyArea([100, 110, 'Linear'], 1), 105);
 assert.equal(frequencyArea([100, 100, 'Piecewise linear', [
   [.5, 110]

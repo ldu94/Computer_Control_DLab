@@ -468,7 +468,7 @@ async function startQueue(kind, hardware, snapshot) {
             outputs + '\n' +
             tr(
               'No timer. Closing the browser does not stop the server. Stop requests idle. Verify the outputs independently.'
-              ) + '\n' +
+            ) + '\n' +
             tr('Retention is unverified. Initialization affects the rack. Proceed?'))) return
       } else if (!confirm(context + (language === 'zh-CN' ? '硬件输出 · ' + data.plans.length + ' 次实验 · ' +
           serialPort +
@@ -590,13 +590,17 @@ function eventPage() {
 function showStatus() {
   updateTransport();
   const j = currentJob;
+  if ($('iterationClock') && plan) {
+    const index = j.busy && Number.isInteger(j.iteration) ? j.iteration : plan.index;
+    $('iterationClock').textContent = (index + 1) + ' / ' + plan.count
+  }
   $('mode').textContent = !serverToken ? 'Local simulation' : j.busy && j.hardware ? 'LIVE · ' + j.state :
     access ? 'Hardware ready · ' + serialPort : 'Simulation · local server';
   localize($('mode'));
   if (!j.id || (!j.busy && displayJob !== j.id)) return;
   const text = (j.hardware ? 'Hardware' : 'Simulation') + ' · ' + j.state + ' · ' + j.done + '/' + (j.loop ?
       '∞' : j.count) +
-    ' · iteration ' + (j.iteration ?? '—');
+    ' · iteration ' + (Number.isInteger(j.iteration) ? j.iteration + 1 : '—');
   if (followTime && plan && !j.hardware && j.busy && j.iteration === plan.index &&
     plan.steps.some(s => s.id === j.step)) paintTime((j.fraction || 0) * plan.total);
   $('state').textContent = j.retain && j.busy ? '∞ · ' + tr(j.state) + ' · ' + tr('Stop to release') : tr(

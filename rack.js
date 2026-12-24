@@ -16,9 +16,26 @@ const devices = [
 ];
 const rackable = c => devices.some(d => d[2] === c.type);
 
+const ddsHint =
+  'Phase is an offset from the oscillator running since sequence start. Continue keeps the last amplitude, frequency and phase offset. It never replays a ramp or resets the oscillator.';
+
+function rwgMode(cell) {
+  if (cell.rack) return cell.rack.kind;
+  const modes = fields('RWG').map(k => cell[k][2]);
+  if (modes.every(x => x === 'Continue')) return 'inherited';
+  if (modes.every(x => x === 'Hold')) return isRwgOff(cell) ? 'off' : 'hold';
+  return 'legacy'
+}
+
 function slotTitle(cell, c) {
   if (cell.rack) return cell.rack.name;
   if (c.type === 'Digital') return cell.TTL ? 'High' : 'Low';
+  if (c.type === 'RWG') return tr(({
+    off: 'Off',
+    inherited: 'Legacy inheritance',
+    hold: 'Hold',
+    legacy: 'Curve'
+  })[rwgMode(cell)]);
   const modes = fields(c.type).map(k => cell[k][2]);
   return modes.every(x => x === 'Continue') ? 'Continue' : modes.every(x => !hasEnd(x)) ? 'Hold' : 'Curve'
 }
@@ -37,9 +54,10 @@ function openRack(c, s) {
     rf = type === 'RWG';
   const catalog = devices.filter(d => d[2] === type);
   let draft = clone(original),
-    mode = draft.rack?.kind || (!digital && keys.every(k => draft[k][2] === 'Continue') ? 'continue' :
+    mode = rf ? rwgMode(draft) : draft.rack?.kind || (!digital && keys.every(k => draft[k][2] ===
+      'Continue') ? 'continue' :
       digital || keys.every(k => draft[k][2] === 'Hold') ? 'hold' : rf ? 'legacy' : catalog[0][0]);
-  if (!draft.rack && !['hold', 'continue', 'legacy'].includes(mode)) draft.rack = {
+  if (!rf && !draft.rack && !['hold', 'continue', 'legacy'].includes(mode)) draft.rack = {
     kind: mode,
     name: s.name + ' · ' + catalog[0][1]
   };
@@ -66,7 +84,8 @@ function openRack(c, s) {
       return
     }
     draft = blank(type);
-    if (id === 'continue') return;
+    if (id === 'continue' || id === 'off') return;
+    if (rf && ['sine', 'hold'].includes(id)) draft.phaseRef = original.phaseRef || 'sequence';
     if (!digital)
       for (const k of keys) draft[k] = hold(fixed(k));
     if (id === 'hold') {
@@ -99,7 +118,7 @@ function openRack(c, s) {
       [20, 1],
       [80, 1]
     ]];
-    if (id === 'wave') draft.Amplitude = clone(original.Amplitude);
+    if (id === 'wave' && original.Amplitude[2] !== 'Continue') draft.Amplitude = clone(original.Amplitude);
     if (id === 'evap') draft.Amplitude = [null, 0, 'Exponential', -3];
     if (id === 'chirp') {
       draft.MHz = [null, Number(prior('MHz')) + 1, 'Linear'];
@@ -130,7 +149,7 @@ function openRack(c, s) {
     const v = draft[k],
       kind = v[2],
       opt = shapeOptions[kind];
-    const opts = [...shapes, 'Piecewise linear'];
+    const opts = [...shapes, 'Piecewise linear'].filter(x => !rf || x !== 'Continue');
     const selector = '<label>Function<select data-do="' + (actions.push(x => {
         const a = v[2] === 'Continue' || v[0] == null ? null : v[0],
           b = hasEnd(v[2]) ? v[1] : a ?? prior(k);
@@ -176,8 +195,12 @@ function openRack(c, s) {
   }
 
   function controls() {
-    if (mode === 'continue')
-      return '<p>Follow all parameters from the previous enabled step, including an active tone bank.</p>';
+    if (mode === 'off') return '<p>' + tr('RF muted for this timestep.') + '</p>';
+    if (mode === 'inherited') return '<p>' + tr(
+        'Legacy inheritance keeps the previous RF settings. Select Off or a waveform to replace it.') +
+      '</p>';
+    if (mode === 'continue') return type === 'DDS' ? '' : '<p>' + tr('Inherit the previous endpoint') +
+    '</p>';
     if (mode === 'pre') {
       const r = draft.rack;
       const choose = (label, key, items) => '<label>' + tr(label) + '<select data-do="' +
@@ -219,8 +242,18 @@ function openRack(c, s) {
         draft.TTL = 0;
         draft.ttlSet = false
       }));
-    if (rf && (mode === 'hold' || mode === 'sine')) return row(number(draft.MHz, 0, 'Frequency MHz'),
-      number(draft.Amplitude, 0, 'Amplitude FS'), number(draft['Phase °'], 0, 'Phase °'));
+    if (rf && (mode === 'hold' || mode === 'sine')) {
+      const local = draft.phaseRef === 'step';
+      return row('<label>' + tr('Phase reference') + '<select id="phaseReference" data-do="' + (actions.push(
+            x => draft.phaseRef = x) - 1) + '"><option value="sequence">' + tr('Sequence start') +
+          '</option><option value="step" ' + (local ? 'selected' : '') + '>' + tr('Timestep start') +
+          '</option></select></label>') +
+        '<p class="' + (local ? 'ttlNotice' : '') + '">' + tr(local ?
+          'Phase is set at this timestep’s first sample. This can cause a phase jump.' :
+          'Phase is specified at sequence time zero. Equal frequency and phase give a continuous sine across steps.'
+          ) + '</p>' + row(number(draft.MHz, 0, 'Frequency MHz'),
+          number(draft.Amplitude, 0, 'Amplitude FS'), number(draft['Phase °'], 0, 'Phase °'));
+    }
     if (mode === 'hold') return row(...keys.map(k => number(draft[k], 0, laneNames[k] + ' · ' + units[k])));
     if (mode === 'bank') {
       const extra = draft.rack.extra;
@@ -241,7 +274,9 @@ function openRack(c, s) {
         '<label>Samples<textarea id="cyclePoints" rows="3" placeholder="0, 0.05, 0, -0.05"></textarea></label>' +
         button('Convert to tones', importCycle) + '<span id="cycleError" class="red"></span></details>'
     }
-    if (mode === 'legacy') return '<p>Existing parameter curves</p>' + keys.map(curve).join('');
+    if (mode === 'legacy') return '<p>Existing parameter curves</p>' + keys.map(k => draft[k][2] ===
+      'Continue' ? row(laneNames[k] + ' ↳ ' + esc(prior(k)), button('Hold', () => draft[k] = hold(prior(
+        k)))) : curve(k)).join('');
     if (rf) return row(number(draft.MHz, 0, 'Carrier MHz'), number(draft['Phase °'], 0, 'Phase °')) + curve(
       'Amplitude');
     return keys.map(curve).join('')
@@ -257,7 +292,9 @@ function openRack(c, s) {
     dialog.innerHTML = '<div class="rackHeader"><b>Goreblaster &nbsp; / &nbsp; ' + type + '</b><span>' + esc(c
         .name) + ' &nbsp; › &nbsp; ' + esc(s.name) + ' · ' + esc(s.ms) + ' ms</span>' + button('×', () =>
         dialog.close()) + '</div>' +
-      '<div class="rackMain"><div class="deviceList"><h3>Step output</h3>' + (digital ? '' : tile(['continue',
+      '<div class="rackMain"><div class="deviceList"><h3>Step output</h3>' + (rf ? tile(['off', 'Off', type,
+        'Mute RF'
+      ]) : digital ? '' : tile(['continue',
         'Continue', type, 'Inherit the previous endpoint'
       ])) + tile(['hold', 'Hold', type, rf ? 'Hold one RF tone' : 'Set constant values']) +
       '<h3>Plug-in library</h3>' + catalog.map(tile).join('') + (saved.length ?
@@ -266,7 +303,8 @@ function openRack(c, s) {
         ])).join('') : '') + '</div>' +
       '<div class="rackBody">' + (draft.rack ? '<label>Instance name<input id="rackName" value="' + esc(draft
         .rack.name) + '" maxlength="80"></label>' : '') +
-      '<div id="rackPreview"></div>' + controls() + '</div></div>' +
+      (type === 'DDS' ? '<p>' + tr(ddsHint) + '</p>' : '') + controls() + '<div id="rackPreview"></div>' +
+      '</div></div>' +
       '<div class="rackFooter"><span id="rackMessage"></span>' + button('Cancel', () => dialog.close()) +
       button('Apply to step', apply, 'blue') + '</div><div id="rackLink" hidden></div>';
     dialog.querySelector('.rackBody').scrollTop = scroll;
@@ -315,6 +353,7 @@ function openRack(c, s) {
         j
       } = compileDraft(true), f = frames[0], r = f.out[j], tones = r.tones;
       let html = '';
+      const signal = rf ? t => rwgSample(compiled, j, s.id, f.origin + t) : null;
       if (tones) {
         const carrier = r.values.MHz[0],
           freqs = tones.map(t => carrier + t[0]),
@@ -323,8 +362,7 @@ function openRack(c, s) {
         const span = Math.min(f.span, 12 / max);
         const ys = Array.from({
           length: 801
-        }, (_, i) => tones.reduce((sum, [off, a, deg]) => sum + a * Math.sin(2 * Math.PI * ((carrier +
-          off) * span * i / 800 + deg / 360)), 0));
+        }, (_, i) => signal(span * i / 800));
         const level = Math.max(.00001, ...tones.map(t => t[1]));
         html = plot('RF sum · first ' + (span * 1000).toFixed(2) + ' ns', '#59dacc', ys) +
           '<div class="rackPlot"><small>Line spectrum · ' + min + ' to ' + max + ' MHz · Σ amplitude ' + (+
@@ -336,7 +374,6 @@ function openRack(c, s) {
           }).join('') + '</svg></div>'
       } else if (rf && r.values.MHz[2] === 'Hold' && r.values['Phase °'][2] === 'Hold') {
         const freq = r.values.MHz[0],
-          phase = r.values['Phase °'][0],
           amp = r.values.Amplitude;
         const duration = Math.min(8 / freq, f.span);
         const envelope = Array.from({
@@ -345,11 +382,10 @@ function openRack(c, s) {
         const peak = envelope.indexOf(Math.max(...envelope)) / 400;
         const start = Math.min(f.span - duration, Math.max(0, peak * f.span - duration / 2));
         html = plot('RF detail · ' + freq + ' MHz · ' + (duration * 1000).toPrecision(4) +
-          ' ns near peak · local phase reference',
+          ' ns near peak',
           '#b398ff', Array.from({
-              length: 513
-            }, (_, i) => sample(amp, (start + duration * i / 512) / f.span) *
-            Math.sin(2 * Math.PI * (freq * duration * i / 512 + phase / 360))));
+            length: 513
+          }, (_, i) => signal(start + duration * i / 512)));
         html += plot('Envelope · full step · ' + f.span + ' µs · FS', accents.Amplitude, envelope)
       } else if (mode === 'pre') {
         const e = compiled.triggers.find(t => t.anchor === s.id && t.ch === c.id);
@@ -403,7 +439,7 @@ function openRack(c, s) {
       out.innerHTML = html;
       msg.textContent = c.override ? 'Override active. Preview shows underlying step.' : !s.enabled ?
         'Step disabled. Preview assumes it is enabled.' :
-        'Right-click a number to link a variable · iteration ' + p.iteration;
+        'Right-click a number to link a variable · iteration ' + (p.iteration + 1) + ' / ' + compiled.count;
       localize(msg);
       localize(out);
       msg.className = ''
