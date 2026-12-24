@@ -434,7 +434,7 @@ function popMenu(e, title, html) {
 }
 
 function tracePicker(e, c, s) {
-  if (c.cells[s.id].rack && !c.override) return openRack(c, s);
+  if ((c.type === 'RWG' || c.cells[s.id].rack) && !c.override) return openRack(c, s);
   const cell = c.override || c.cells[s.id],
     title = c.name + ' · ' + (c.override ? 'Override' : s.name);
   const entries = fields(c.type).flatMap(k => {
@@ -501,7 +501,7 @@ function inspector() {
       esc(c.name) + '</h2><p>' + esc(
         c
         .port) + ' · ' + c.type + (c.override ? ' · OVERRIDDEN' : '') + '</p>' + (rackable(c) ? slotButton(c,
-        s) : '') + (c.cells[s.id].rack ? '' : cellEdit(c, c.cells[s.id])) +
+        s) : '') + (c.type === 'RWG' || c.cells[s.id].rack ? '' : cellEdit(c, c.cells[s.id])) +
       line(btn('Copy across', () => {
         if (confirm('Replace all steps on this channel?'))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
@@ -550,8 +550,88 @@ function laneValue(c, k, i) {
     isPulse(cell[2]) ? ' ↗ ' : ' → ') + fmt(cell[1]) : '') + ' ' + units[k]
 }
 
+// A full step usually contains millions of cycles. Plot the symmetric
+// amplitude bounds on a common scale, with RF detail available in the rack.
+function rfSummary(r) {
+  if (!r) return '—';
+  if (r.tones?.length > 1) return r.tones.length + ' tones · Σ ' +
+    +r.tones.reduce((a, t) => a + t[1], 0).toPrecision(5) + ' FS';
+  const freq = r.values.MHz;
+  return freq[2] === 'Hold' ? +freq[0].toPrecision(7) + ' MHz' : 'Frequency sweep'
+}
+
+const rfCache = new WeakMap();
+
+function rfEnvelope(c, step = null) {
+  if (!plan) return '';
+  const j = p.channels.indexOf(c);
+  if (!rfCache.has(plan)) rfCache.set(plan, new Map());
+  const cache = rfCache.get(plan);
+  if (!cache.has(j)) {
+    const segments = new Map();
+    let peak = 0;
+    for (const f of plan.frames) {
+      if (segments.has(f.step)) continue;
+      const r = f.out[j],
+        v = r.values.Amplitude;
+      const sum = r.tones?.reduce((a, t) => a + t[1], 0);
+      const level = x => sum ?? sample(v, x);
+      const times = v[2] === 'Piecewise linear' ? [0, ...v[3].map(pt => pt[0]), 1] :
+        v[2] === 'Hold' ? [0, 1] : Array.from({
+          length: 101
+        }, (_, i) => i / 100);
+      const pts = times.map(t => [t, level(t)]);
+      for (const [, y] of pts) peak = Math.max(peak, y);
+      segments.set(f.step, {
+        pts,
+        f
+      })
+    }
+    cache.set(j, {
+      peak,
+      segments
+    })
+  }
+  const {
+    peak,
+    segments
+  } = cache.get(j);
+  const selected = step ? [segments.get(step.id)].filter(Boolean) : [...segments.values()];
+  const path = selected.map(({
+    pts,
+    f
+  }) => {
+    const point = sign => ([t, y]) => (1000 * (step ? t : (f.origin + t * f.span) / plan.total)).toFixed(
+      3) + ',' + (50 + sign * 43 * y / (peak || 1)).toFixed(3);
+    return 'M' + pts.map(point(-1)).join(' L') + ' L' + pts.slice().reverse().map(point(1)).join(' L') +
+      'Z'
+  }).join(' ');
+  return '<svg class="rfBand" viewBox="0 0 1000 100" preserveAspectRatio="none"><title>Amplitude bounds · ±' +
+    +peak.toPrecision(5) +
+    ' FS scale</title><path fill="#af95ef66" stroke="#bdabf4" vector-effect="non-scaling-stroke" d="' + path +
+    '"/><path stroke="#aa95df" vector-effect="non-scaling-stroke" d="M0 50H1000"/></svg>'
+}
+
+function rfEditor(c, cs) {
+  return '<h2>RWG · RF waveform</h2>' + line(sel(c.id, idList(cs), id => ci = p.channels.findIndex(x => x
+        .id === id)),
+      btn('Override', () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active' : '') +
+    ' · Shaded limits show the RF envelope, using summed amplitudes for multiple tones. Open a slot for RF detail.</p>' +
+    '<div class="rfOverview">' + rfEnvelope(c) + '</div>' +
+    table(['Timestep', 'Duration (ms)', 'Waveform slot', 'Output', 'Envelope'], p.steps.map((s, i) => {
+      const r = plan?.frames.find(f => f.step === s.id)?.out[ci];
+      return [btn(esc(s.name), () => {
+          si = i;
+          go(0)
+        }), edit(s, 'ms'), slotButton(c, s), s.enabled ? rfSummary(r) : 'Disabled',
+        '<div class="rfOverview compact">' + rfEnvelope(c, s) + '</div>'
+      ]
+    }))
+}
+
 function track(c, j) {
-  const fs = fields(c.type),
+  const rf = c.type === 'RWG',
+    fs = rf ? ['Amplitude'] : fields(c.type),
     multi = fs.length > 1,
     active = j === ci;
   const trackColor = c.type === 'Digital' ? channelColor(c) : ({
@@ -574,7 +654,7 @@ function track(c, j) {
       lane = k
     };
     rows +=
-      `<tr class="lane ${firstRow?'first':''} ${active?'selectedTrack':''}" style="--h:${digital?43:height}px;--accent:${digital?trackColor:accents[k]};--strip:${trackColor}"><th class="track" data-click="${hook(select)}">${label}<div class="laneName">${laneNames[k]}<span>${p.steps[si]?laneValue(c,k,si):'—'}</span></div></th>`;
+      `<tr class="lane ${firstRow?'first':''} ${active?'selectedTrack':''}" style="--h:${digital?43:height}px;--accent:${digital?trackColor:accents[k]};--strip:${trackColor}"><th class="track" data-click="${hook(select)}">${label}<div class="laneName">${rf?'RF envelope':laneNames[k]}<span>${rf?'± bounds':p.steps[si]?laneValue(c,k,si):'—'}</span></div></th>`;
     for (const [i, s] of p.steps.entries()) {
       const x = c.cells[s.id],
         v = (c.override || x)[k];
@@ -582,7 +662,11 @@ function track(c, j) {
         cls = '',
         hint = c.name + ' · ' + laneNames[k] + ' · ' + s.name;
       if (!s.enabled) cls = 'disabledLane';
-      else if (digital) {
+      else if (rf) {
+        const r = plan?.frames.find(f => f.step === s.id)?.out[j];
+        contents = rfEnvelope(c, s) + '<small>' + rfSummary(r) + '</small>';
+        hint = c.name + ' · ' + s.name + ' · RF amplitude bounds. Click to edit waveform.'
+      } else if (digital) {
         const a = plan?.frames.filter(f => f.step === s.id).map(f => f.out[j].values.TTL) || [v];
         const mixed = new Set(a).size > 1;
         cls = mixed ? 'mixed' : a[0] ? 'raised' : 'rest';
@@ -594,20 +678,10 @@ function track(c, j) {
         contents = trace(c, k, s.id) + '<small>' + laneValue(c, k, i) + '</small>';
         hint += ' · Right-click to link a variable';
       }
-      const entry = plan?.frames.find(f => f.step === s.id)?.out[j];
-      if (entry?.tones) {
-        const rows = entry.tones;
-        contents = '<span>' + esc(k === 'Amplitude' ? rows.length + ' tones · Σ ' + Number(rows.reduce((a,
-            t) => a + t[1], 0).toPrecision(5)) + ' FS' : k === 'MHz' ? entry.values.MHz[0] +
-          ' MHz carrier' : 'Per tone') + '</span>';
-        if (k === 'Amplitude') contents += '<div class="tinySpectrum">' + rows.map(t => '<i style="height:' +
-            Math.max(2, 100 * t[1] / Math.max(.00001, ...rows.map(u => u[1]))) + '%"></i>').join('') +
-          '</div>'
-      }
       if (firstRow && rackable(c)) contents += slotButton(c, s);
       const picked = active && si === i && (lane === k || !fs.includes(lane) && firstRow);
       rows +=
-        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(x.rack)openRack(c,s);else if(digital&&s.enabled&&!c.override)x.TTL=1-x.TTL})}">${contents}</td>`
+        `<td class="clip ${cls} ${picked?'focusClip':''}" title="${esc(hint)}" ${!digital&&k!=='Command'?'data-param="'+hook(e=>tracePicker(e,c,s))+'"':''} data-click="${hook(()=>{select();si=i;if(rf||x.rack)openRack(c,s);else if(digital&&s.enabled&&!c.override)x.TTL=1-x.TTL})}">${contents}</td>`
     }
     rows += '<td class="tail"></td></tr>'
   }
@@ -803,10 +877,7 @@ function overrides() {
 }
 
 function envelopeStack(c, fs) {
-  const details = c.type === 'RWG' ?
-    '<p>Multi-tone steps show the carrier in these lanes. Open their slot for the full spectrum and summed signal.</p>' :
-    '';
-  return details + '<div class="envelopes">' + fs.map(k => {
+  return '<div class="envelopes">' + fs.map(k => {
     const row = '<div class="envTitle"><b>' + esc(laneNames[k]) + '</b><small>' + esc(units[k]) +
       '</small></div>';
     return '<div class="env ' + (key === k ? 'current' : '') + '" style="--accent:' + accents[k] +
@@ -829,6 +900,7 @@ function waves() {
     go(0)
   });
   ci = p.channels.indexOf(c);
+  if (t === 'RWG') return rfEditor(c, cs);
   let fs = fields(t);
   if (!fs.includes(key)) key = fs[0];
   return '<h2>' + t + ' waveform editor</h2>' + line(sel(c.id, idList(cs), id => ci = p.channels.findIndex(
@@ -854,13 +926,16 @@ function waves() {
 
 function traces() {
   return '<h2>Sequence traces</h2><p>Elapsed time in ms · pulse edges and overrides included. Click a channel to edit.</p>' +
-    p.channels.filter(c => !['RS232', 'GPIB'].includes(c.type)).map(c => fields(c.type).map(k =>
+    p.channels.filter(c => !['RS232', 'GPIB'].includes(c.type)).map(c => (c.type === 'RWG' ? [
+        'RF envelope · ± bounds'
+      ] : fields(c.type)).map(k =>
         '<div style="display:grid;grid-template-columns:195px 1fr;align-items:center;border-bottom:1px solid #bbb"><div class="wave-label">' +
         btn(esc(c.name), () => {
           ci = p.channels.indexOf(c);
           go(c.type === 'Digital' ? 0 : types.indexOf(c.type) + 1);
           key = k
-        }) + '<p>' + k + '</p></div><div style="height:108px">' + trace(c, k, null, true) + '</div></div>')
+        }) + '<p>' + k + '</p></div><div style="height:108px">' + (c.type === 'RWG' ? rfEnvelope(c) : trace(c,
+          k, null, true)) + '</div></div>')
       .join('')).join('')
 }
 

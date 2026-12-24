@@ -13,7 +13,7 @@ The editor opens with zero channels and zero timesteps. File → Restore last au
 1. Open **Channels → Scan hardware**. Filter the resource list by type or source. Only Rack probe entries are detected backplane resources. Configured and adapter addresses are candidates. DDS simulation addresses are for editing. Use Manual address to enter another known address.
 2. Choose **Select**, enter the channel name and click **Add to sequence**. The new track appears immediately. Each address can be used only once. Scanning never assigns channels.
 3. Use **+ Timestep** to append a column. Channels and steps can be created in either order. Use the inspector for the selected step. Right-click the time ruler to insert, duplicate, move or delete a step.
-4. Scroll the arrangement horizontally for more steps or vertically for more channels. The pinned labels identify each port. Expand or fold individual RF tracks with the triangle. The lanes display normalized amplitude, frequency in MHz and phase in degrees. RWG lanes show the primary tone. Open the rack to see all programmed tones and their calculated spectrum.
+4. Scroll the arrangement horizontally for more steps or vertically for more channels. The pinned labels identify each port. Expand DDS tracks to see amplitude, frequency and phase. Each RWG track has one lane showing the positive and negative RF amplitude bounds on a common per-channel scale. Multi-tone bounds use the sum of amplitudes and do not predict beating. Open the rack to inspect the RF detail.
 5. Use the height and zoom controls for density. The arrangement uses equal-width steps with elapsed time on the ruler. Traces (F6) uses proportional time.
 
 **Try a scan** — File → RF0 amplitude scan → Variables (F7) → Run Manager → Check list offline → Simulate list. The five one-second shots request 100 MHz at amplitudes 0.01 through 0.05. Event log lists saved runs. Select a run to download its log or restore its sequence.
@@ -32,10 +32,16 @@ Click the ▦ button on a timestep to open the channel’s rack. Choose **Contin
 | --- | --- |
 | Analog | Basic function, Coil transport, Bias pulse |
 | DDS | DDS envelope with independent amplitude, frequency and phase, Frequency chirp, Gaussian drive |
-| RWG | RWG waveform with a fixed carrier and shaped amplitude, Evaporation ramp, Multi-tone synth |
+| RWG | Sine wave, Shaped RF pulse, Evaporation ramp, Multi-tone synth |
 | Digital | Pulse train with delay, width, period in µs and pulse count |
 
 In Multi-tone synth the first row sets the carrier in MHz. Each additional row sets a signed offset in MHz. Each tone has a normalized amplitude and phase in degrees. The preview shows the calculated RF sum and ideal spectral lines. A full Continue inherits the whole bank. Choose Hold to return to one tone. The editor accepts up to 32 distinct tones with summed amplitudes at most one full scale. This is a software bound, not a calibrated equipment limit.
+
+### RWG waveform entry
+
+The supplied oasm_weiyi 0.1.7 interface uses a carrier and tone generators. See `wave.py` (rf and wave.play) and `rwg.py` (rwg_play, frq, amp and to_coe). Frequency and amplitude arrays there specify coefficients. Goreblaster does not stream raw DAC samples. The rack's RF detail uses a local phase reference and does not predict hardware phase across steps.
+
+For a repeating waveform, select **Multi-tone synth → Import one cycle from points**. Enter the fundamental in MHz and 3–64 equally spaced signed samples, omitting the duplicate endpoint. For example, 100 MHz and `0, 0.05, 0, -0.05` produce one 100 MHz sine. **Convert to tones** replaces the draft with fixed Fourier harmonics. Check the spectrum before applying. The lowest retained harmonic becomes the carrier. Each harmonic needs hardware approval and may fall outside the device bandwidth. The importer rejects DC and Nyquist components, ignores amplitudes below 1e-10 FS and saves only the resulting tones. A one-off envelope can be drawn with **Shaped RF pulse → Piecewise linear** in simulation.
 
 ## Continuing values and trace shapes
 

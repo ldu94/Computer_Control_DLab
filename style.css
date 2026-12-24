@@ -1521,19 +1521,34 @@ aside .line label {
   height: max(var(--h), 77px)
 }
 
-.tinySpectrum {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-evenly;
-  position: absolute;
-  top: 22px;
-  bottom: 24px;
-  width: 100%
+.rfOverview {
+  height: 116px;
+  background: #151b23;
 }
-
-.tinySpectrum i {
-  width: 3px;
-  background: var(--hi)
+.rfOverview.compact {
+  width: 220px;
+  height: 42px;
+}
+.rfBand {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cycleImport {
+  margin-top: 12px;
+  border-top: 1px solid #434b58;
+  padding: 12px 0;
+}
+.cycleImport summary {
+  color: var(--hi);
+  cursor: pointer;
+}
+.cycleImport textarea {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#cycleError {
+  margin-left: 10px;
 }
 
 #rack {

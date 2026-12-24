@@ -329,7 +329,7 @@ function compile(p, index = p.iteration) {
         const last = endpoints.get(c);
         if (cell.rack?.kind === 'bank') {
           check(fields('RWG').every(k => values[k][2] === 'Hold'),
-          'Tone bank requires static parameters');
+            'Tone bank requires static parameters');
           tones = [
             [0, values.Amplitude[0], values['Phase °'][0]], ...cell.rack.extra.map(row => row.map(num))
           ];
@@ -504,4 +504,34 @@ function rfTest() {
   p.pulses = [];
   p.vars = [];
   return p
+}
+
+// One uniformly sampled cycle, using the rack's sine-phase convention.
+// Reject terms that cannot be uniquely represented by the tone editor.
+function cycleTones(text, fundamental) {
+  const xs = text.trim().split(/[\s,;]+/).map(Number),
+    n = xs.length;
+  if (n < 3 || n > 64 || xs.some(x => !Number.isFinite(x) || Math.abs(x) > 1))
+    throw Error('Enter 3–64 signed samples between −1 and 1.');
+  if (!Number.isFinite(fundamental) || fundamental <= 0) throw Error('Set a positive fundamental in MHz.');
+  if (Math.abs(xs.reduce((a, b) => a + b, 0) / n) > 1e-9) throw Error('Remove the DC offset first.');
+  const tones = [];
+  for (let k = 1; k <= n / 2; k++) {
+    let sin = 0,
+      cos = 0;
+    xs.forEach((x, i) => {
+      const angle = 2 * Math.PI * k * i / n;
+      sin += x * Math.sin(angle);
+      cos += x * Math.cos(angle);
+    });
+    const level = 2 * Math.hypot(sin, cos) / n;
+    if (level < 1e-10) continue;
+    if (2 * k === n) throw Error('Nyquist term detected. Use more samples per cycle.');
+    tones.push([k * fundamental, +level.toPrecision(12), +((Math.atan2(cos, sin) * 180 / Math.PI).toFixed(
+      9))]);
+  }
+  if (!tones.length) throw Error('No tones detected. Use Hold at zero for silence.');
+  if (tones.reduce((sum, t) => sum + t[1], 0) > 1) throw Error(
+    'Scale the samples down. Summed amplitudes exceed 1 FS.');
+  return tones
 }

@@ -7,7 +7,8 @@ const devices = [
   ['dds', 'DDS envelope', 'DDS', 'Amplitude, frequency and phase'],
   ['chirp', 'Frequency chirp', 'DDS', 'Sweep with soft amplitude edges'],
   ['raman', 'Gaussian drive', 'DDS', 'Gaussian amplitude with phase control'],
-  ['wave', 'RWG waveform', 'RWG', 'One shaped envelope on a fixed carrier'],
+  ['sine', 'Sine wave', 'RWG', 'One continuous tone within the step'],
+  ['wave', 'Shaped RF pulse', 'RWG', 'Draw the amplitude envelope'],
   ['evap', 'Evaporation ramp', 'RWG', 'Exponential amplitude decay'],
   ['bank', 'Multi-tone synth', 'RWG', 'Up to 32 simultaneous RF tones'],
   ['train', 'Pulse train', 'Digital', 'Delay, width, period and count']
@@ -148,13 +149,29 @@ function openRack(c, s) {
         opt ? number(v, 3, opt.name) : '') + more + '</section>'
   }
 
+  function importCycle() {
+    try {
+      const rows = cycleTones($('cyclePoints').value, Number($('cycleFreq').value));
+      const [carrier, amp, phase] = rows[0];
+      draft.MHz = hold(carrier);
+      draft.Amplitude = hold(amp);
+      draft['Phase °'] = hold(phase);
+      draft.rack.extra = rows.slice(1).map(([freq, a, d]) => [freq - carrier, a, d]);
+    } catch (e) {
+      $('cycleError').textContent = e.message;
+      return false
+    }
+  }
+
   function controls() {
     if (mode === 'continue')
-    return '<p>Follow all parameters from the previous enabled step, including an active tone bank.</p>';
+      return '<p>Follow all parameters from the previous enabled step, including an active tone bank.</p>';
     if (mode === 'train') return row(...['Delay (µs)', 'Width (µs)', 'Period (µs)', 'Count'].map((x, i) =>
       number(draft.rack.gate, i, x)));
     if (digital) return row(...['Low', 'High'].map((x, i) => button(x, () => draft.TTL = i, draft.TTL === i ?
       'blue' : '')));
+    if (rf && (mode === 'hold' || mode === 'sine')) return row(number(draft.MHz, 0, 'Frequency MHz'),
+      number(draft.Amplitude, 0, 'Amplitude FS'), number(draft['Phase °'], 0, 'Phase °'));
     if (mode === 'hold') return row(...keys.map(k => number(draft[k], 0, laneNames[k] + ' · ' + units[k])));
     if (mode === 'bank') {
       const extra = draft.rack.extra;
@@ -168,7 +185,12 @@ function openRack(c, s) {
           let d = 1;
           while (extra.some(t => Number(t[0]) === d)) d++;
           extra.push([d, 0, 0])
-        }) : '')
+        }) : '') +
+        '<details class="cycleImport"><summary>Import one cycle from points</summary>' +
+        '<p>Paste 3–64 equally spaced, zero-mean samples in full-scale units. Omit the repeated endpoint. Conversion replaces the draft tones and variable links with fixed harmonics. Only the resulting tones are saved.</p>' +
+        '<label>Fundamental MHz<input id="cycleFreq" placeholder="100"></label>' +
+        '<label>Samples<textarea id="cyclePoints" rows="3" placeholder="0, 0.05, 0, -0.05"></textarea></label>' +
+        button('Convert to tones', importCycle) + '<span id="cycleError" class="red"></span></details>'
     }
     if (mode === 'legacy') return '<p>Existing parameter curves</p>' + keys.map(curve).join('');
     if (rf) return row(number(draft.MHz, 0, 'Carrier MHz'), number(draft['Phase °'], 0, 'Phase °')) + curve(
@@ -187,7 +209,7 @@ function openRack(c, s) {
         dialog.close()) + '</div>' +
       '<div class="rackMain"><div class="deviceList"><h3>Step output</h3>' + (digital ? '' : tile(['continue',
         'Continue', type, 'Inherit the previous endpoint'
-      ])) + tile(['hold', 'Hold', type, 'Set constant values']) +
+      ])) + tile(['hold', 'Hold', type, rf ? 'Hold one RF tone' : 'Set constant values']) +
       '<h3>Plug-in library</h3>' + catalog.map(tile).join('') + (saved.length ?
         '<h3>Copy from sequence</h3>' + saved.map((x, i) => tile(['saved:' + i, x.rack.name, type,
           'Independent copy'
@@ -245,7 +267,7 @@ function openRack(c, s) {
           freqs = tones.map(t => carrier + t[0]),
           max = Math.max(...freqs),
           min = Math.min(...freqs);
-        const span = 12 / max;
+        const span = Math.min(f.span, 12 / max);
         const ys = Array.from({
           length: 801
         }, (_, i) => tones.reduce((sum, [off, a, deg]) => sum + a * Math.sin(2 * Math.PI * ((carrier +
@@ -259,6 +281,23 @@ function openRack(c, s) {
             return '<path stroke="#c19bff" stroke-width="3" d="M' + x + ' 60v-' + (55 * t[1] / level) +
               '"><title>' + freqs[i] + ' MHz · ' + t[1] + ' FS</title></path>'
           }).join('') + '</svg></div>'
+      } else if (rf && r.values.MHz[2] === 'Hold' && r.values['Phase °'][2] === 'Hold') {
+        const freq = r.values.MHz[0],
+          phase = r.values['Phase °'][0],
+          amp = r.values.Amplitude;
+        const duration = Math.min(8 / freq, f.span);
+        const envelope = Array.from({
+          length: 401
+        }, (_, i) => sample(amp, i / 400));
+        const peak = envelope.indexOf(Math.max(...envelope)) / 400;
+        const start = Math.min(f.span - duration, Math.max(0, peak * f.span - duration / 2));
+        html = plot('RF detail · ' + freq + ' MHz · ' + (duration * 1000).toPrecision(4) +
+          ' ns near peak · local phase reference',
+          '#b398ff', Array.from({
+              length: 513
+            }, (_, i) => sample(amp, (start + duration * i / 512) / f.span) *
+            Math.sin(2 * Math.PI * (freq * duration * i / 512 + phase / 360))));
+        html += plot('Envelope · full step · ' + f.span + ' µs · FS', accents.Amplitude, envelope)
       } else if (digital) {
         const span = f.span;
         const path = frames.map((a, i) => (i ? 'L' : 'M') + ((a.start - f.origin) * 680 / span) + ' ' + (a
@@ -267,7 +306,7 @@ function openRack(c, s) {
           ' µs</small><svg viewBox="0 0 680 62" preserveAspectRatio="none"><path d="' + path +
           '" stroke="#81b6ff" fill="none" stroke-width="2"/></svg></div>'
       } else
-        for (const k of rf ? ['Amplitude'] : keys) {
+        for (const k of keys) {
           const v = r.values[k];
           html += plot(laneNames[k] + ' · ' + units[k], accents[k], Array.from({
             length: 401
@@ -318,7 +357,7 @@ function openRack(c, s) {
   dialog.onclick = e => {
     const b = e.target.closest('button[data-do]');
     if (b) {
-      actions[b.dataset.do]();
+      if (actions[b.dataset.do]() === false) return;
       if (dialog.open) redraw()
     } else $('rackLink').hidden = true
   };

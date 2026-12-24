@@ -249,3 +249,18 @@ gates.channels = [{
   }
 }];
 assert.equal(compile(gates).frames.map(f => f.out[0].values.TTL).join(''), '0101010');
+
+const {
+  cycleTones
+} = require('node:vm').runInNewContext(require('fs').readFileSync(__dirname + '/engine.js', 'utf8') +
+  ';({cycleTones})');
+const cycle = Array.from({
+  length: 32
+}, (_, i) => .03 * Math.sin(i * Math.PI / 16) + .01 * Math.cos(i * Math.PI / 8));
+const harmonics = cycleTones(cycle.join(','), 100);
+assert.equal(harmonics.length, 2);
+assert.equal(harmonics[1][0], 200);
+cycle.forEach((x, i) => assert.ok(Math.abs(x - harmonics.reduce((sum, [f, a, d]) =>
+  sum + a * Math.sin(2 * Math.PI * (f / 100 * i / 32 + d / 360)), 0)) < 1e-10));
+assert.throws(() => cycleTones('1 1 0 1', 100), /DC/);
+assert.throws(() => cycleTones('1 -1 1 -1', 100), /Nyquist/);
