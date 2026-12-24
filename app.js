@@ -409,9 +409,11 @@ function outputStep(i) {
   const step = plan.steps.find(s => s.id === p.steps[i].id);
   const point = inspectTime(plan, step.end, true);
   const send = live => {
-    const q = endpointSequence(p, plan, step.id, Number($('holdMs').value));
+    const retain = $('retainOutput').checked;
+    const q = endpointSequence(p, plan, step.id, retain ? 1 : Number($('holdMs').value));
     const data = {
       sequence: q,
+      retain,
       plans: [compile(q)],
       gap: 0,
       loop: false
@@ -427,14 +429,23 @@ function outputStep(i) {
     '<p>' + tr('Final values immediately before') + ' ' + clockText(step.end) + ' · ' + tr('Iteration') +
     ' ' + plan.index + '</p>' +
     '<div class="valuesTable">' + channelValues(point) + '</div><p>' + tr(
-      'One timed hold only. Commands are excluded. Hardware requests idle afterward.') + '</p>' +
+      'Commands are excluded. Timed output requests idle after the hold.') + '</p>' +
     (blocked ? '<p class="ttlNotice">' + tr('Release overrides and resolve trigger warnings first.') +
       '</p>' : '') +
+    '<label class="holdChoice"><input type="checkbox" id="retainOutput">' + tr(
+      'Output forever · until Stop') + '</label>' +
+    '<p id="retainNote" class="ttlNotice" hidden>' + tr(
+      'No timer. Closing the browser does not stop the server. Stop requests idle. Verify the outputs independently.'
+      ) + '</p>' +
     line(lab('Hold duration (ms)',
         '<input id="holdMs" type="number" min="0.5" max="8000" step="0.001" value="1000">'),
       btn('Simulate hold', () => send(false), 'blue', !available || currentJob.busy),
       btn('Output on hardware', () => send(true), 'red', !available || !access || blocked || currentJob
-        .busy)))
+        .busy)));
+  $('retainOutput').onchange = e => {
+    $('holdMs').disabled = e.target.checked;
+    $('retainNote').hidden = !e.target.checked
+  }
 }
 
 // Time zoom is an inspection view. Never change the compiled shot or the grid zoom.
@@ -463,14 +474,41 @@ function openScope(at = cursorUs, preferRF = false) {
     tr('Show cycles') + '</button>' +
     '<button id="fitTime">' + tr('Fit sequence') + '</button><button id="resetTime">' + tr('Reset zoom') +
     '</button>' +
-    '<b class="space"></b><select id="phaseModel"><option>' + tr('Continuous phase') + '</option><option>' +
-    tr('Restart each step') + '</option></select></div>' +
-    '<div id="scopePlot"></div><div id="scopeStats"></div><p id="scopeHelp"></p>';
+    '<b class="space"></b><select id="phaseModel"><option>' + tr('Phase carry · model') +
+    '</option><option>' +
+    tr('Restart each step · simulation') + '</option></select></div>' +
+    '<div id="scopePlot"></div><div id="scopeStats"></div><p id="scopeHelp"></p>' +
+    '<div id="capturePanel"><div class="scopeTools"><b>' + tr('Scope CSV') +
+    '</b><input id="scopeFile" type="file" accept=".csv,.txt"><span>' + tr(
+      'time_ns,voltage_V · zero at the boundary') +
+    '</span></div><div id="captureResult"></div><div id="scopeMeasured"></div></div>';
   document.body.append(dialog);
   const plot = $('scopePlot'),
     mark = $('scopeMark'),
     model = $('phaseModel');
   $('scopeChannel').value = channel.j;
+  let capture = null;
+
+  function clearCapture() {
+    capture = null;
+    $('scopeFile').value = '';
+    $('captureResult').textContent = ''
+  }
+  $('scopeFile').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 16000000) throw Error('Maximum CSV size 16 MB');
+      const text = await file.text();
+      if (!dialog.open || e.target.files[0] !== file) return;
+      capture = parseCapture(text);
+      draw()
+    } catch (error) {
+      clearCapture();
+      draw();
+      $('captureResult').textContent = tr(error.message)
+    }
+  };
   let rows, origin = at,
     center = at,
     span = 1,
@@ -489,7 +527,8 @@ function openScope(at = cursorUs, preferRF = false) {
   }
 
   function reset() {
-    rows = timeSegments(shot, channel.j, model.selectedIndex === 0);
+    clearCapture();
+    rows = timeSegments(shot, channel.j, model.selectedIndex === 0, model.selectedIndex === 0);
     mark.value = shot.steps.some(s => s.start === origin && origin > 0) ? String(origin) : '';
     model.hidden = !rf(channel);
     $('cycles').hidden = !rf(channel);
@@ -550,14 +589,51 @@ function openScope(at = cursorUs, preferRF = false) {
     const near = around(),
       unit = rf(channel) ? ' FS' : channel.type === 'Analog' ? ' V' : '';
     const jump = near.length === 2 ? near[1].value(origin) - near[0].value(origin) : null;
-    const delta = near.length === 2 && near.every(r => r.phase) ? near[1].phase(origin) - near[0].phase(
-      origin) : null;
+    const delta = near.length === 2 && near.every(r => r.phase && r.bound(origin) > 0) ? near[1].phase(
+      origin) - near[0].phase(
+        origin) : null;
     const phase = delta === null ? '' : '  ·  Δφ ' + Number((delta - 360 * Math.round(delta / 360)).toFixed(
       5)) + '°';
     $('scopeStats').textContent = tr('Reference') + ' ' + clockText(origin) + '  ·  ' + tr('Span') + ' ' +
       time(span) + '  ·  ±' + format(max) + unit +
       (jump === null ? '' : '  ·  Δ ' + (Math.abs(jump) < 1e-10 ? 0 : format(jump)) + unit) + phase;
-    $('scopeHelp').textContent = (envelope ? tr('Envelope only. Zoom in to resolve cycles.') + ' ' : '') +
+    const capturePanel = $('capturePanel');
+    capturePanel.hidden = !rf(channel);
+    const result = $('captureResult'),
+      measured = $('scopeMeasured');
+    measured.innerHTML = '';
+    if (capture) {
+      const samples = capture.filter(([ns]) => ns >= (left - origin) * 1000 && ns <= (right - origin) * 1000);
+      const peak = samples.reduce((a, r) => Math.max(a, Math.abs(r[1])), 1e-12);
+      if (samples.length > 1 && samples.length <= 10000) {
+        measured.innerHTML =
+          '<svg viewBox="0 0 1000 110" preserveAspectRatio="none"><path d="M0 55H1000" stroke="#68757f"/><path d="M' +
+          X(origin) +
+          ' 0V110" stroke="#ffcc58"/><polyline stroke="#ffab6c" stroke-width="1.5" fill="none" points="' +
+          samples.map(([ns, v]) => X(origin + ns / 1000) + ',' + (55 - 50 * v / peak)).join(' ') +
+          '"/></svg>';
+      }
+      let label = tr('Capture') + ' · ' + (measured.innerHTML ? '±' + format(peak) + ' V' : tr(
+        'Zoom to the capture'));
+      try {
+        if (near.length !== 2 || !near[0].singleMHz || near[0].singleMHz !== near[1].singleMHz || delta ===
+          null)
+          throw Error(tr('Choose a boundary between equal-frequency single-tone holds.'));
+        const mhz = near[0].singleMHz;
+        const interval = Math.min(8000 / mhz, (origin - near[0].start) * 1000, (near[1].end - origin) * 1000);
+        const measuredJump = capturePhase(capture.filter(([ns]) => Math.abs(ns) <= interval), mhz);
+        const diff = measuredJump - delta;
+        label += ' · Δφ ' + measuredJump.toFixed(3) + '° · ' + tr('Residual') + ' ' + (diff - 360 * Math
+          .round(diff / 360)).toFixed(3) + '°'
+      } catch (e) {
+        label += ' · ' + tr(e.message)
+      }
+      result.textContent = label
+    }
+    const prediction = near.every(r => r.programmed) ? tr('RWG register model · phase unverified') : tr(
+      'Simulation only');
+    $('scopeHelp').textContent = prediction + ' · ' + (envelope ? tr(
+        'Envelope only. Zoom in to resolve cycles.') + ' ' : '') +
       tr('Wheel to zoom, drag to pan. Times are relative to the gold reference.') +
       (rf(channel) ? ' ' + tr(
         'Simulated phase model. Δ is the signal jump at the boundary, not a hardware measurement.') : '')
@@ -567,11 +643,12 @@ function openScope(at = cursorUs, preferRF = false) {
     reset()
   };
   mark.onchange = () => {
+    clearCapture();
     origin = mark.value === '' ? cursorUs : Number(mark.value);
     fitCycles()
   };
   model.onchange = () => {
-    rows = timeSegments(shot, channel.j, model.selectedIndex === 0);
+    rows = timeSegments(shot, channel.j, model.selectedIndex === 0, model.selectedIndex === 0);
     draw()
   };
   $('zoomIn').onclick = () => {
@@ -1459,6 +1536,11 @@ function simulate(kind, snapshot) {
   };
   displayJob = currentJob.id;
   log('Simulation started');
+  if (snapshot?.retain) {
+    currentJob.retain = true;
+    currentJob.state = 'Holding';
+    return
+  }
   timer = setInterval(() => {
     const j = currentJob,
       now = performance.now(),

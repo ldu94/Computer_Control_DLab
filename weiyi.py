@@ -89,11 +89,27 @@ def translate(plan, limits):
 
 def tables(stages, table):
     seq = [table("", "seq_init")]
+    previous = {slot: {} for slot in SLOTS}
     for dt, ttl, dac, cards in stages:
         seq.extend([table("main", "main_play", dt, ttl=ttl),
                     table("flex", "dac_play", dt, dac=dac)])
         for i, slot in enumerate(SLOTS):
-            seq.append(table(f"rwg{i}", "rwg_play", dt, **cards[slot]))
+            # rwg_play selects an RF port via rf even without new SBG writes.
+            # Never clear the phase accumulator at a frame boundary.
+            current = cards[slot]["sbg"]
+            writes = {}
+            for k, tone in current.items():
+                old = previous[slot].get(k)
+                if old == tone:
+                    continue
+                freq, amp, phase = tone
+                if old and old[0] == freq and old[2] == phase:
+                    writes[k] = (None, amp, None)
+                else:
+                    writes[k] = tone
+            seq.append(table(f"rwg{i}", "rwg_play", dt, sbg=writes,
+                             rf=sorted({k//32 for k in current}), org=[], dio=cards[slot]["dio"]))
+            previous[slot] = current
     return seq
 
 
@@ -120,9 +136,18 @@ if __name__ == "__main__":
     parser.add_argument("limits", type=Path)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--serial", default="COM6")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--retain", action="store_true")
+    mode.add_argument("--idle", action="store_true")
     args = parser.parse_args()
-    lanes, stages = translate(*(json.loads(path.read_text(encoding="utf8"))
-                                for path in (args.plan, args.limits)))
+    plan = json.loads(args.plan.read_text(encoding="utf8"))
+    lanes, stages = translate(plan, json.loads(args.limits.read_text(encoding="utf8")))
+    if args.retain:
+        require(len(stages) == 3 and plan["frames"][0].get("step") == "endpoint",
+                "Retention requires one constant endpoint")
+        stages = stages[:-1]
+    if args.idle:
+        stages = stages[-1:]
     print("Carriers (slot, channel) in MHz", lanes)
     for dt, ttl, dac, cards in stages:
         print(dt, "us", "main", ttl, "FLEX", dac,

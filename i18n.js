@@ -277,6 +277,25 @@ Cursor|时间光标
 Time (µs)|时间 (µs)
 Follow simulation|跟随仿真
 Output timestep|输出此时间步
+Output forever · until Stop|持续输出，直至停止
+Holding|持续输出中
+Requesting idle|正在请求空闲
+Stopped|已停止
+Stop to release|点击停止以解除保持
+LIVE · Output forever|硬件持续输出
+Retention is unverified. Initialization affects the rack. Proceed?|保持功能未经硬件验证。初始化会影响机架。是否继续？
+Commands are excluded. Timed output requests idle after the hold.|不发送命令。定时输出结束后请求空闲。
+No timer. Closing the browser does not stop the server. Stop requests idle. Verify the outputs independently.|无定时器。关闭浏览器不会停止服务器。点击停止请求空闲。请独立检查实际输出。
+Scope CSV|示波器 CSV
+Capture|实测波形
+Residual|残差
+Zoom to the capture|请缩放至采集范围
+Phase carry · model|相位延续模型
+Restart each step · simulation|每步重置相位（仿真）
+Simulation only|仅仿真
+RWG register model · phase unverified|RWG 寄存器模型 · 相位未经实测验证
+time_ns,voltage_V · zero at the boundary|time_ns,voltage_V · 时间步边界为零点
+Choose a boundary between equal-frequency single-tone holds.|请选择两个同频单频保持时间步之间的边界。
 Channel values|通道数值
 Final values immediately before|结束前的输出值
 Command only|仅命令

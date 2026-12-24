@@ -99,7 +99,7 @@ def record(folder, **entry):
         print(json.dumps(dict(time=now(), **entry)), file=stream)
 
 
-def worker(folder, plans, hardware, serial, gap, loop):
+def worker(folder, plans, hardware, serial, gap, loop, retain):
     global session
     def gate(seconds=0, frames=None):
         remaining = seconds
@@ -141,7 +141,30 @@ def worker(folder, plans, hardware, serial, gap, loop):
                 break
             if not loop or not n:
                 record(folder, event="Started", **entry)
-            if hardware:
+            if retain:
+                # Program once, then wait without replay, reinitialization or periodic gaps.
+                args = [sys.executable, str(ROOT / "weiyi.py"), str(folder / "0.json"),
+                        str(folder / "limits.json"), "--serial", serial, "--execute"]
+                with (folder / "driver.log").open("ab") as stream:
+                    try:
+                        if hardware:
+                            subprocess.run(args+["--retain"], check=True, stdout=stream, stderr=stream)
+                        with lock:
+                            if not job["abort"]:
+                                job.update(state="Holding", step="endpoint")
+                        while True:
+                            with lock:
+                                if job["abort"]:
+                                    break
+                            time.sleep(.05)
+                    finally:
+                        if hardware:
+                            with lock:
+                                job.update(state="Requesting idle")
+                            subprocess.run(args+["--idle"], check=True, stdout=stream, stderr=stream)
+                result = "Idle requested · verify outputs" if hardware else "Stopped"
+                break
+            elif hardware:
                 # Each process releases vendor handles and global definitions on exit.
                 with (folder / "driver.log").open("ab") as stream:
                     subprocess.run([sys.executable, str(ROOT / "weiyi.py"), str(folder / f"{n}.json"),
@@ -171,6 +194,10 @@ def submit(data):
     plans = data["plans"]
     hardware = data.get("hardware") is True
     loop = data.get("loop") is True
+    retain = data.get("retain") is True
+    if retain:
+        require(not loop and len(plans) == 1 and len(plans[0]["frames"]) == 1 and
+                plans[0]["frames"][0].get("step") == "endpoint", "Hold requires one endpoint")
     require(not loop or (not hardware and len(plans) == 1), "Only one simulated iteration can loop")
     gap = float(data.get("gap", 0))/1000
     require(0 <= gap <= 3600 and 0 < len(plans) <= 10000, "Invalid queue or delay")
@@ -193,12 +220,12 @@ def submit(data):
         for n, q in enumerate(plans):
             (folder / f"{n}.json").write_text(json.dumps(q))
     snapshot = dict(sequence=data["sequence"], hardware=hardware, serial=serial,
-                    gap_ms=gap*1000, loop=loop, order=[q["index"] for q in plans], started=now())
+                    gap_ms=gap*1000, retain=retain, loop=loop, order=[q["index"] for q in plans], started=now())
     (folder / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf8")
     job = dict(state="Running", hardware=hardware, busy=True, pause=False, abort=False,
-               done=0, loop=loop, count=len(plans), id=folder.name)
+               done=0, retain=retain, loop=loop, count=len(plans), id=folder.name)
     record(folder, event="Queued", **snapshot | {"sequence": data["sequence"]["name"]})
-    threading.Thread(target=worker, args=(folder, plans, hardware, serial, gap, loop)).start()
+    threading.Thread(target=worker, args=(folder, plans, hardware, serial, gap, loop, retain)).start()
     return job.copy()
 
 
@@ -206,7 +233,7 @@ def api(path, data):
     global session
     with lock:
         if path == "status":
-            return dict(job, connected=bool(session and data.get("key") == session["key"]))
+            return dict(job, supportsHold=True, connected=bool(session and data.get("key") == session["key"]))
         if path == "history":
             return [x.name for x in sorted((x for x in LOG.glob("*") if x.is_dir()), key=lambda x: x.stat().st_mtime_ns, reverse=True)[:100]]
         if path == "details":
@@ -216,6 +243,7 @@ def api(path, data):
                         events=[json.loads(line) for line in
                                 (folder/"events.jsonl").read_text(encoding="utf8").splitlines()])
         if path in ("pause", "resume", "abort"):
+            require(not job.get("retain") or path=="abort", "Use Stop to release a hold")
             require(job["busy"] and not job["abort"], "Queue already stopped")
             job.update(pause=path == "pause", abort=path == "abort",
                        state={"pause": "Pause requested" if job["hardware"] else "Paused",

@@ -68,6 +68,57 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(result["state"], "Aborted")
         self.assertTrue(server.api("details", result)["snapshot"]["loop"])
 
+    def test_retained_endpoint(self):
+        data = dict(self.data, plans=[shot()], retain=True)
+        with self.assertRaisesRegex(ValueError, "endpoint"):
+            server.api("run",data)
+        data["plans"][0]["frames"][0]["step"]="endpoint"
+        server.api("run",data)
+        try:
+            self.wait_holding()
+            with self.assertRaises(ValueError):
+                server.api("pause",{})
+        finally:
+            server.api("abort",{})
+        self.assertEqual(self.wait()["state"],"Stopped")
+
+    def wait_holding(self):
+        for _ in range(100):
+            if server.api("status",{})["state"]=="Holding":
+                return
+            time.sleep(.01)
+        self.fail("Hold not active")
+
+    @patch("server.subprocess.run")
+    def test_live_hold_stages(self, launch):
+        server.live=True
+        server.session=dict(serial="fake",key="test",limits=self.limits)
+        data=dict(self.data,hardware=True,key="test",plans=[shot()],retain=True)
+        data["plans"][0]["frames"][0]["step"]="endpoint"
+        server.api("run",data)
+        try:
+            self.wait_holding()
+            self.assertEqual(launch.call_count,1)
+        finally:
+            server.api("abort",{})
+        self.assertIn("Idle requested",self.wait()["state"])
+        self.assertEqual([c.args[0][-1] for c in launch.call_args_list],["--retain","--idle"])
+
+    def test_rwg_carry(self):
+        from weiyi import tables
+        def table(*args,**kwargs):
+            return args[0],kwargs
+        _,stages=translate(shot(),self.limits)
+        a=stages[1]
+        import copy
+        b=copy.deepcopy(a)
+        b[-1][1]["sbg"][0]=(0,.02,0)
+        rows=[kw for name,kw in tables([a,a,b,stages[0],a],table) if name=="rwg0"]
+        self.assertEqual(rows[1],dict(rf=[0],org=[],sbg={},dio=[]))
+        self.assertEqual(rows[2]["sbg"],{0:(None,.02,None)})
+        self.assertEqual(rows[3]["rf"],[])
+        self.assertEqual(len(rows[4]["sbg"]),32)
+
     def test_abort(self):
         server.api("run",self.data)
         server.api("abort",{})

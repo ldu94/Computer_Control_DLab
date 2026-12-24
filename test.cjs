@@ -480,3 +480,21 @@ assert.equal(frequencyArea([100, 100, 'Piecewise linear', [
   [.5, 110]
 ]], 1), 105);
 assert.equal(timeSegments(timeline, 9, true).length, timeline.steps.length);
+
+const {
+  rwgWords,
+  capturePhase,
+  parseCapture
+} = require('node:vm').runInNewContext(
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') + ';({rwgWords,capturePhase,parseCapture})');
+const capture = parseCapture('time_ns,voltage_V\n' + Array.from({
+  length: 401
+}, (_, i) => {
+  const t = (i - 200) / 2;
+  return t + ',' + (.1 + Math.sin(t * Math.PI / 5 + (t < 0 ? 0 : Math.PI / 6)))
+}).join('\n'));
+assert.ok(Math.abs(capturePhase(capture, 100) - 30) < 1e-8);
+assert.throws(() => capturePhase(capture.map(([t]) => [t, 0]), 100), /Poor/);
+assert.equal(rwgWords(100, 0, .05, 90).mhz, 100.00000009313226);
+assert.equal(rwgWords(100, 0, .05, 90).degrees, 90);
+assert.equal(rwgWords(100, 0, .05, 90).amplitude, 26214 / 524288);

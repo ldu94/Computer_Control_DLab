@@ -769,7 +769,7 @@ function frequencyArea(v, x) {
   return a * x + (b - a) * u
 }
 
-function timeSegments(plan, j, carry) {
+function timeSegments(plan, j, carry, programmed = false) {
   let phase = [];
   const rows = [];
   for (const frame of plan.frames) {
@@ -803,26 +803,102 @@ function timeSegments(plan, j, carry) {
     const tones = r.tones || [
       [0, 0, 0]
     ];
+    const fixed = [v.MHz, v.Amplitude, v['Phase °']].every(w => w[2] === 'Hold');
+    const words = programmed && fixed && r.type === 'RWG' ? tones.map(([off, a, d]) => rwgWords(v.MHz[0], off,
+      r.tones ? a : v.Amplitude[0], r.tones ? d : v['Phase °'][0])) : null;
+    row.programmed = !!words;
+    if (fixed && tones.length === 1) row.singleMHz = words ? words[0].mhz : v.MHz[0] + tones[0][0];
     const seeds = tones.map((_, i) => carry ? (phase[i] ?? 0) : 0);
-    const cycles = (x, i) => seeds[i] + span * (frequencyArea(v.MHz, x) + x * tones[i][0]);
+    const cycles = (x, i) => seeds[i] + span * (words ? x * words[i].mhz : frequencyArea(v.MHz, x) + x *
+      tones[i][0]);
     const freq = v.MHz;
     row.maxMHz = Math.max(freq[0], freq[1], ...(freq[2] === 'Piecewise linear' ? freq[3].map(x => x[1]) :
     [])) +
       Math.max(...tones.map(t => t[0]));
-    row.bound = t => r.tones ? tones.reduce((sum, t) => sum + t[1], 0) : sample(v.Amplitude, (t - start) /
+    row.bound = t => words ? words.reduce((sum, t) => sum + t.amplitude, 0) : r.tones ? tones.reduce((sum,
+      t) => sum + t[1], 0) : sample(v.Amplitude, (t - start) /
       span);
     if (tones.length === 1) row.phase = t => {
       const x = (t - start) / span;
-      return cycles(x, 0) % 1 * 360 + (r.tones ? tones[0][2] : sample(v['Phase °'], x))
+      return cycles(x, 0) % 1 * 360 + (words ? words[0].degrees : r.tones ? tones[0][2] : sample(v[
+        'Phase °'], x))
     };
     row.value = t => {
       const x = (t - start) / span;
       return tones.reduce((sum, [off, a, d], i) => {
-        const angle = cycles(x, i) % 1 + (r.tones ? d : sample(v['Phase °'], x)) / 360;
-        return sum + (r.tones ? a : sample(v.Amplitude, x)) * Math.sin(2 * Math.PI * angle)
+        const angle = cycles(x, i) % 1 + (words ? words[i].degrees : r.tones ? d : sample(v['Phase °'],
+          x)) / 360;
+        return sum + (words ? words[i].amplitude : r.tones ? a : sample(v.Amplitude, x)) * Math.sin(2 *
+          Math.PI * angle)
       }, 0)
     };
     phase = tones.map((_, i) => cycles(1, i) % 1)
   }
   return rows
+}
+
+// oasm_weiyi 0.1.7 uses Python round (nearest even) for these register words.
+function registerRound(x) {
+  const n = Math.floor(x);
+  return x - n === .5 ? n + (n % 2 !== 0 ? 1 : 0) : Math.round(x)
+}
+
+function rwgWords(carrier, offset, amplitude, degrees) {
+  const size = 2 ** 32;
+  return {
+    mhz: registerRound(carrier / 1000 * size) * 1000 / size + registerRound(offset / 250 * size) * 250 / size,
+    degrees: (registerRound(((degrees % 360) + 360) % 360 / 360 * 2 ** 20) % 2 ** 20) * 360 / 2 ** 20,
+    amplitude: Math.floor(registerRound(amplitude * 0x7fffffff) / 4096) / 2 ** 19
+  }
+}
+
+function parseCapture(text) {
+  const points = [];
+  for (const line of text.trim().split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (!points.length && /^time_ns\s*,\s*voltage_v$/i.test(line.trim())) continue;
+    const fields = line.split(',').map(x => x.trim());
+    const [t, v] = fields.map(Number);
+    if (fields.length !== 2 || fields.includes('') || !Number.isFinite(t) || !Number.isFinite(v) ||
+      (points.length && points.at(-1)[0] >= t)) throw Error('Use increasing time_ns,voltage_V rows');
+    points.push([t, v])
+  }
+  if (!points.length || points[0][0] >= 0 || points.at(-1)[0] <= 0) throw Error('Capture must straddle zero');
+  return points
+}
+
+// Fit y = DC + a sin(wt) + b cos(wt) independently on either side.
+// Time zero is a shared boundary reference in the same acquisition.
+function capturePhase(points, mhz) {
+  const period = 1000 / mhz;
+
+  function fit(side) {
+    if (side.length < 16 || side.at(-1)[0] - side[0][0] < 1.9 * period ||
+      side.some(([t], i) => i && t - side[i - 1][0] > period / 5))
+      throw Error('Need two cycles per side and at least 8 samples per cycle');
+    const rows = side.map(([t, y]) => [Math.sin(2 * Math.PI * t / period), Math.cos(2 * Math.PI * t / period),
+      y
+    ]);
+    const mean = [0, 1, 2].map(i => rows.reduce((a, r) => a + r[i], 0) / rows.length);
+    const dot = (i, j) => rows.reduce((a, r) => a + (r[i] - mean[i]) * (r[j] - mean[j]), 0);
+    const ss = dot(0, 0),
+      cc = dot(1, 1),
+      sc = dot(0, 1),
+      sy = dot(0, 2),
+      cy = dot(1, 2),
+      yy = dot(2, 2);
+    const det = ss * cc - sc * sc,
+      a = (sy * cc - cy * sc) / det,
+      b = (cy * ss - sy * sc) / det;
+    const quality = (a * sy + b * cy) / yy;
+    if (!(quality >= .95 && Number.isFinite(quality))) throw Error(
+      'Poor single-tone fit. Check frequency and signal quality.');
+    return Math.atan2(b, a) * 180 / Math.PI
+  }
+  const before = points.filter(([t]) => t < 0),
+    after = points.filter(([t]) => t >= 0);
+  if (!before.length || !after.length || after[0][0] - before.at(-1)[0] > period / 5) throw Error(
+    'Missing samples near boundary');
+  const delta = fit(after) - fit(before);
+  return delta - 360 * Math.round(delta / 360)
 }

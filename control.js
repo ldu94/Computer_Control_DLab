@@ -448,6 +448,10 @@ async function startQueue(kind, hardware, snapshot) {
   updateTransport();
   try {
     const data = snapshot || buildQueue(kind);
+    if (data.retain && !(await api('status', {
+        key: access
+      })).supportsHold)
+      throw Error('Restart the updated server to enable indefinite holds');
     if (hardware) {
       if (!access) throw Error('Connect in Hardware Manager first');
       const affected = data.plans.filter(q => q.triggers.some(t => t.issues.length));
@@ -459,7 +463,14 @@ async function startQueue(kind, hardware, snapshot) {
         '\n') + notices;
       const context = kind === 'endpoint' ? tr('Output timestep') + ' · ' + data.sequence.name + ' · ' +
         data.plans[0].total / 1000 + ' ms\n' : '';
-      if (!confirm(context + (language === 'zh-CN' ? '硬件输出 · ' + data.plans.length + ' 次实验 · ' +
+      if (data.retain) {
+        if (!confirm(tr('LIVE · Output forever') + ' · ' + serialPort + '\n' + data.sequence.name + '\n' +
+            outputs + '\n' +
+            tr(
+              'No timer. Closing the browser does not stop the server. Stop requests idle. Verify the outputs independently.'
+              ) + '\n' +
+            tr('Retention is unverified. Initialization affects the rack. Proceed?'))) return
+      } else if (!confirm(context + (language === 'zh-CN' ? '硬件输出 · ' + data.plans.length + ' 次实验 · ' +
           serialPort +
           '\n首帧：\n' + outputs +
           '\n确认前请检查整个序列。初始化会影响机架。停止仅取消后续实验。是否继续？' : 'LIVE OUTPUT · ' + data.plans.length +
@@ -517,7 +528,7 @@ function updateTransport() {
   const j = currentJob;
   for (const b of document.querySelectorAll('[data-transport]')) {
     const id = b.dataset.transport;
-    b.disabled = submitting || (id === 'pause' ? !j.busy || j.pause || j.abort :
+    b.disabled = submitting || (id === 'pause' ? j.retain || !j.busy || j.pause || j.abort :
       id === 'resume' ? !j.busy || !j.pause || j.abort :
       id === 'abort' ? !j.busy || j.abort : !plan || j.busy);
     b.hidden = id === 'pause' && !!j.pause || id === 'resume' && !j.pause;
@@ -588,8 +599,11 @@ function showStatus() {
     ' · iteration ' + (j.iteration ?? '—');
   if (followTime && plan && !j.hardware && j.busy && j.iteration === plan.index &&
     plan.steps.some(s => s.id === j.step)) paintTime((j.fraction || 0) * plan.total);
-  $('state').textContent = tr(text);
-  $('progress').value = j.loop ? (j.fraction || 0) : (j.done + (j.fraction || 0)) / j.count;
+  $('state').textContent = j.retain && j.busy ? '∞ · ' + tr(j.state) + ' · ' + tr('Stop to release') : tr(
+    text);
+  $('state').title = $('state').textContent;
+  if (j.retain && j.busy) $('progress').removeAttribute('value');
+  else $('progress').value = j.loop ? (j.fraction || 0) : (j.done + (j.fraction || 0)) / j.count;
   document.querySelectorAll('[data-step]').forEach(el => el.classList.toggle('now', !!j.busy && p.steps[+el
     .dataset.step]?.id === j.step));
   if ($('queueStatus')) $('queueStatus').textContent = tr(text) + ' · ' + JSON.stringify(j.values || {});
