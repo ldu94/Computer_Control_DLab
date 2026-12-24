@@ -14,7 +14,7 @@ The editor opens with zero channels and zero timesteps. File → Restore last au
 2. Choose **Select**, enter the channel name and click **Add to sequence**. The new track appears immediately. Each address can be used only once. Scanning never assigns channels.
 3. Use **+ Timestep** to append a column. Channels and steps can be created in either order. Use the inspector for the selected step. Right-click the time ruler to insert, duplicate, move or delete a step.
 4. Scroll the arrangement horizontally for more steps or vertically for more channels. The pinned labels identify each port. Expand DDS tracks to see amplitude, frequency and phase. Each RWG track has one lane showing the positive and negative RF amplitude bounds on a common per-channel scale. Multi-tone bounds use the sum of amplitudes and do not predict beating. Open the rack to inspect the RF detail.
-5. Use the height and zoom controls for density. The arrangement uses equal-width steps with elapsed time on the ruler. Traces (F6) uses proportional time.
+5. Use the height and zoom controls for density. The arrangement uses equal-width steps with elapsed time on the ruler. For proportional timing, open the analog, DDS or RWG waveform editor.
 
 **Try a scan** — File → RF0 amplitude scan → Variables (F7) → Run Manager → Check list offline → Simulate list. The five one-second shots request 100 MHz at amplitudes 0.01 through 0.05. Event log lists saved runs. Select a run to download its log or restore its sequence.
 
@@ -86,7 +86,7 @@ Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example
 
 - F1 opens the sequence. Click a digital cell to toggle its base state. Click a trace to edit its cell below the grid. Right-click a timestep heading to insert, duplicate, move or delete. Columns have equal width. The Traces view uses elapsed time.
 - Channels manages hardware addresses, logical names, descriptions and digital colors. The default high state is royal blue. An asterisk marks an override.
-- F2 forces simulated values. F3–F5 edit analog, DDS and RWG waveforms. Choose a curve per parameter and timestep. Frequency is in MHz, phase in degrees and amplitude is normalized. F6 previews all traces.
+- F2 forces simulated values. F3–F5 edit analog, DDS and RWG waveforms. Choose a curve per parameter and timestep. Frequency is in MHz, phase in degrees and amplitude is normalized. Use Preview in sequence to review overrides alongside other channels.
 - F7 defines constants and scan lists. Enter $tof in a numeric field to use the current value of tof. F8 sets pulse edges relative to timestep start and end. Offsets are signed microseconds. A camera pulse with -100 and 50 starts 100 µs before imaging and ends 50 µs after. Overlaps on one channel are rejected. Overrides take precedence over pulses.
 - F9 simulates iteration 0. Run List simulates every iteration. Use the buttons when the browser reserves a key. Simulation timing is approximate and never drives hardware.
 - File saves and loads sequence JSON, including overrides. Keep downloaded backups. Browser storage is local and may be cleared. Legacy binary sequence files are unsupported.

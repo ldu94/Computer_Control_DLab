@@ -566,12 +566,6 @@ header {
   font-weight: 700
 }
 
-.wave-label {
-  font-size: 12pt;
-  font-weight: 400;
-  margin: 8px 0 4px
-}
-
 svg text {
   font: 10pt Arial, sans-serif
 }

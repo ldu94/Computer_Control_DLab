@@ -3,7 +3,8 @@ const $ = id => document.getElementById(id),
   esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
   uid = () => crypto.randomUUID(),
   clone = structuredClone;
-const pages = ['Sequence', 'Override', 'Analog', 'DDS', 'RWG', 'Traces', 'Variables', 'Pulses', 'Channels',
+// Keep page IDs and shortcuts stable. F6 is unassigned.
+const pages = ['Sequence', 'Override', 'Analog', 'DDS', 'RWG', null, 'Variables', 'Pulses', 'Channels',
   'Event log', 'Hardware', 'Run Manager'
 ];
 
@@ -505,7 +506,7 @@ function inspector() {
       line(btn('Copy across', () => {
         if (confirm('Replace all steps on this channel?'))
           for (let t of p.steps) c.cells[t.id] = clone(c.cells[s.id])
-      }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn('Trace ↗', () => {
+      }), c.type === 'Digital' ? btn('+ Pulse', () => pulse(c)) : btn(rackable(c) ? 'Waveform ↗' : 'Channels ↗', () => {
         go(types.indexOf(c.type) <= 3 ? types.indexOf(c.type) + 1 : 8);
         key = lane
       })) : '') +
@@ -868,8 +869,8 @@ function channels() {
 function overrides() {
   return overrideBar() +
     '<h2>Channel overrides</h2><p>Simulate a constant output across all steps, including TTL pulses. Overrides take priority and are included in exported plans. Use Test overrides for a separate timed output.</p>' +
-    line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview outputs', () =>
-      go(5), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
+    line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview in sequence', () =>
+      go(0), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
       c => [esc(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
         .override ? null : blank(c.type, 'Hold'), c.override ? 'blue' : ''), c.override ? cellEdit(c, c
         .override,
@@ -922,21 +923,6 @@ function waves() {
           .id) + '</div>'
       ]
     }))
-}
-
-function traces() {
-  return '<h2>Sequence traces</h2><p>Elapsed time in ms · pulse edges and overrides included. Click a channel to edit.</p>' +
-    p.channels.filter(c => !['RS232', 'GPIB'].includes(c.type)).map(c => (c.type === 'RWG' ? [
-        'RF envelope · ± bounds'
-      ] : fields(c.type)).map(k =>
-        '<div style="display:grid;grid-template-columns:195px 1fr;align-items:center;border-bottom:1px solid #bbb"><div class="wave-label">' +
-        btn(esc(c.name), () => {
-          ci = p.channels.indexOf(c);
-          go(c.type === 'Digital' ? 0 : types.indexOf(c.type) + 1);
-          key = k
-        }) + '<p>' + k + '</p></div><div style="height:108px">' + (c.type === 'RWG' ? rfEnvelope(c) : trace(c,
-          k, null, true)) + '</div></div>')
-      .join('')).join('')
 }
 
 function simulate(list) {
@@ -1024,10 +1010,10 @@ function render() {
       'Pulse editor', () => go(7)) + btn('Event log', () => go(9)))) + btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
     btn('Save', save);
-  $('tabs').innerHTML = pages.map((x, i) => btn(x + (i < 8 ? ' (F' + (i + 1) + ')' : i === 10 ? ' (F11)' :
+  $('tabs').innerHTML = pages.map((x, i) => x && btn(x + (i < 8 ? ' (F' + (i + 1) + ')' : i === 10 ? ' (F11)' :
       ''), () => go(i),
     page === i ? 'active' : '')).join('');
-  let content = [sequence, overrides, waves, waves, waves, traces, variables, pulses, channels, eventPage,
+  let content = [sequence, overrides, waves, waves, waves, null, variables, pulses, channels, eventPage,
     hardwarePage, runPage
   ][page]();
   $('main').className = page === 0 ? 'workspace' : '';
@@ -1059,7 +1045,7 @@ function render() {
 document.onkeydown = e => {
   if ($('modal').open || $('rack').open) return;
   let k = e.key;
-  if (/^F([1-9]|11|12)$/.test(k)) {
+  if (/^F([1-57-9]|11|12)$/.test(k)) {
     e.preventDefault();
     act(() => {
       if (k === 'F11') return go(10);
