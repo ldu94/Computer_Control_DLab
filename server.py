@@ -1,4 +1,4 @@
-"""Loopback-only Cicero control service. No hardware imports in simulation."""
+"""Loopback-only Goreblaster control service. No hardware imports in simulation."""
 import argparse
 from datetime import datetime, timezone
 import glob

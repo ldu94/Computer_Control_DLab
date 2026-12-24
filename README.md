@@ -1,4 +1,4 @@
-# Cicero Web
+# Goreblaster
 
 A browser sequence editor for cold-atom experiments, inspired by the BEC edition of Cicero Word Generator. This is an independent implementation. No original Windows binaries, lab settings, or proprietary drivers are included.
 
@@ -23,6 +23,23 @@ The editor opens with zero channels and zero timesteps. File → Restore last au
 - **Variables** supports typed lists and linear/logarithmic generation. Use comma separators for paired lists or × for nested groups. Constants can appear in either mode. The first 100 iterations are previewed. Select an iteration by its number.
 - **Run Manager** sets repeat count, random order within each repeat, and delay between shots. Each submitted queue is an immutable snapshot, limited to 10,000 shots and 32 MiB. Browser edits after submission affect future queues. Pause, Resume and Abort work across reloads. Closing a browser does not stop a run. Reloading the page requires reconnecting for a new live queue.
 - **Event log** shows the latest 100 local runs. The runs directory stores sequence snapshots, UTC timestamps, actual order, per-shot variable values and outcomes. Hardware runs add the limits, plans and driver output. These files stay local and are excluded from Git. Manage disk space on the control computer.
+
+## Continuing values and trace shapes
+
+New analog, DDS and RWG fields start in **Continue**. An arrow (↳) marks the value inherited from the previous enabled step in the same shot. This is evaluated independently for each parameter on every iteration. Disabling, reordering or editing an earlier step updates the following values. The first enabled step starts at zero volts, zero normalized amplitude, 100 MHz and zero degrees unless specified. TTL cells default to low. Blank GPIB and RS232 fields issue no new command.
+
+Type a number or link a variable to replace Continue with an explicit Hold. Zero is an explicit setting. Clear the start field to follow the previous endpoint again, or choose Continue to remove the whole curve. When converting Continue to a ramp, the start follows the previous endpoint until you provide one. Existing saved Hold settings retain their original meaning.
+
+| Shape | Behavior |
+| --- | --- |
+| Linear, Smooth | Straight ramp or cubic smoothstep |
+| Minimum jerk, Cosine | Quintic ramp with zero endpoint velocity and acceleration, or a half-cosine ramp |
+| Exponential | Normalized exponential ramp. Positive curvature changes fastest at the end, negative at the beginning. Zero is linear. |
+| Power | Normalized time raised to a positive exponent |
+| Gaussian pulse | Symmetric pulse with standard deviation in percent of step duration, normalized to reach the baseline at both ends |
+| Triangle pulse, Sine pulse | Symmetric triangle or half-sine with the peak at the midpoint |
+
+Pulse fields specify start and peak. The next step inherits the start value. Right-click curve parameters to drive them from variables or lists. All shapes work in the editor, simulation and plan export. The hardware translator accepts only supported constant holds, including resolved continuations. It rejects shaped segments before a live queue starts.
 
 ## Variables and lists (F7)
 
@@ -49,7 +66,7 @@ Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example
 
 - F1 opens the sequence. Click a digital cell to toggle its base state. Click a trace to edit its cell below the grid. Right-click a timestep heading to insert, duplicate, move or delete. Columns have equal width. The Traces view uses elapsed time.
 - Channels manages hardware addresses, logical names, descriptions and digital colors. The default high state is royal blue. An asterisk marks an override.
-- F2 forces simulated values. F3–F5 edit analog, DDS and RWG waveforms. Choose Hold, Linear or Smooth (cubic smoothstep). Frequency is in MHz, phase in degrees and amplitude is normalized. F6 previews all traces.
+- F2 forces simulated values. F3–F5 edit analog, DDS and RWG waveforms. Choose a curve per parameter and timestep. Frequency is in MHz, phase in degrees and amplitude is normalized. F6 previews all traces.
 - F7 defines constants and scan lists. Enter $tof in a numeric field to use the current value of tof. F8 sets pulse edges relative to timestep start and end. Offsets are signed microseconds. A camera pulse with -100 and 50 starts 100 µs before imaging and ends 50 µs after. Overlaps on one channel are rejected. Overrides take precedence over pulses.
 - F9 simulates iteration 0. Run List simulates every iteration. Use the buttons when the browser reserves a key. Simulation timing is approximate and never drives hardware.
 - File saves and loads sequence JSON, including overrides. Keep downloaded backups. Browser storage is local and may be cleared. Legacy binary sequence files are unsupported.

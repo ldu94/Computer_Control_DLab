@@ -1468,3 +1468,8 @@ footer button:disabled {
   background: #2c323b;
   color: #939da8
 }
+
+input.inherited::placeholder{color:#8ed5cd;opacity:1}
+input.inherited{border-style:dashed}
+aside .line select{min-width:105px}
+aside .line label{font-size:11px}

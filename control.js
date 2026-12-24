@@ -99,7 +99,9 @@ function variableUses(name, replacement) {
       if (cell)
         for (const v of Object.values(cell))
           if (Array.isArray(v)) {
+            if(v[2]==='Continue'&&cell!==c.override)continue;
             ref(v, 0);
+            if(shapeOptions[v[2]])ref(v,3);
             if (v[2] !== 'Hold' && cell !== c.override) ref(v, 1)
             else if (replacement !== undefined && v[1] === '$' + name) v[1] = replacement ? '$' +
               replacement : v[0]

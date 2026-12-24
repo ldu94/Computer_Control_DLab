@@ -3,10 +3,9 @@ const types = ['Digital', 'Analog', 'DDS', 'RWG', 'GPIB', 'RS232'];
 const fields = t => t === 'Analog' ? ['V'] : ['DDS', 'RWG'].includes(t) ? ['Amplitude', 'MHz', 'Phase °'] :
   t === 'Digital' ? ['TTL'] : ['Command'];
 
-function blank(t) {
-  return Object.fromEntries(fields(t).map(k => [k, t === 'Digital' ? 0 : k === 'Command' ? '' : [k === 'MHz' ?
-    100 : 0, k === 'MHz' ? 100 : 0, 'Hold'
-  ]]))
+function blank(t, mode = 'Continue') {
+  return Object.fromEntries(fields(t).map(k => [k, t === 'Digital' ? 0 : k === 'Command' ? '' : [initialValue(
+    k), initialValue(k), mode]]))
 }
 
 function example() {
@@ -268,6 +267,9 @@ function compile(p, index = p.iteration) {
   }
   const cuts = [...new Set([0, ...steps.map(s => s.end), ...pulses.flatMap(x => [x.start, x.end])])].sort((a,
     b) => a - b);
+  // Store endpoints per channel and parameter, scoped to this iteration.
+  // A TTL boundary can split a waveform without ending the timestep.
+  const endpoints = new Map(p.channels.map(c => [c, {}]));
   const frames = cuts.slice(1).map((end, i) => {
     let start = cuts[i],
       s = steps.find(t => t.end > start),
@@ -287,13 +289,14 @@ function compile(p, index = p.iteration) {
           values[k] = v;
           continue
         }
-        check(Array.isArray(v) && ['Hold', 'Linear', 'Smooth'].includes(v[2]), 'Bad waveform');
-        const a = num(v[0]),
-          b = c.override || v[2] === 'Hold' ? a : num(v[1]);
+        const last = endpoints.get(c);
+        const wave = waveform(v, k, last[k] ?? initialValue(k), num, !!c.override);
+        const [a, b] = wave;
+        if (end === s.end) last[k] = sample(wave, 1);
         if (k === 'Amplitude') check(Math.min(a, b) >= 0 && Math.max(a, b) <= 1,
           'Amplitude outside 0–1 in ' + c.name);
         if (k === 'MHz') check(Math.min(a, b) > 0, 'Frequency must be positive');
-        values[k] = [a, b, c.override ? 'Hold' : v[2]]
+        values[k] = wave
       }
       out.push({
         id: c.id,
@@ -324,8 +327,94 @@ function compile(p, index = p.iteration) {
   }
 }
 
+const shapes = ['Continue', 'Hold', 'Linear', 'Smooth', 'Minimum jerk', 'Cosine', 'Exponential', 'Power',
+  'Gaussian pulse', 'Triangle pulse', 'Sine pulse'
+];
+const shapeOptions = {
+  Exponential: {
+    name: 'Curvature',
+    value: 3,
+    min: -30,
+    max: 30
+  },
+  Power: {
+    name: 'Exponent',
+    value: 2,
+    min: 0.05,
+    max: 30
+  },
+  'Gaussian pulse': {
+    name: 'Width σ (%)',
+    value: 15,
+    min: 1,
+    max: 100
+  }
+};
+
+function isPulse(shape) {
+  return shape.endsWith(' pulse')
+}
+
+function hasEnd(shape) {
+  return shape !== 'Hold' && shape !== 'Continue'
+}
+
+function initialValue(k) {
+  return k === 'MHz' ? 100 : 0
+}
+
+function waveform(v, k, previous, num, override) {
+  if (!Array.isArray(v) || !shapes.includes(v[2])) throw Error('Bad waveform');
+  const mode = override ? 'Hold' : v[2];
+  if (mode === 'Continue') return [previous, previous, 'Hold'];
+  const start = v[0] == null || v[0] === '' ? previous : num(v[0]);
+  const end = hasEnd(mode) ? num(v[1]) : start;
+  const result = [start, end, mode],
+    opt = shapeOptions[mode];
+  if (opt) {
+    const n = num(v[3] ?? opt.value);
+    if (n < opt.min || n > opt.max) throw Error(opt.name + ' must be between ' + opt.min + ' and ' + opt.max);
+    result.push(n)
+  }
+  return result
+}
+
 function sample(v, x) {
-  return typeof v === 'number' ? v : v[0] + (v[1] - v[0]) * (v[2] === 'Smooth' ? x * x * (3 - 2 * x) : x)
+  if (typeof v === 'number') return v;
+  const [a, b, shape, param] = v;
+  if (x <= 0 || shape === 'Hold') return a;
+  if (x >= 1) return isPulse(shape) ? a : b;
+  let t = x;
+  switch (shape) {
+    case 'Smooth':
+      t = x * x * (3 - 2 * x);
+      break;
+    case 'Minimum jerk':
+      t = x * x * x * (10 + x * (-15 + 6 * x));
+      break;
+    case 'Cosine':
+      t = (1 - Math.cos(Math.PI * x)) / 2;
+      break;
+    case 'Exponential':
+      t = param === 0 ? x : Math.expm1(param * x) / Math.expm1(param);
+      break;
+    case 'Power':
+      t = x ** param;
+      break;
+    case 'Gaussian pulse': {
+      const gaussian = z => Math.exp(-0.5 * (100 * z / param) ** 2);
+      const edge = gaussian(0.5);
+      t = (gaussian(x - 0.5) - edge) / (1 - edge);
+      break
+    }
+    case 'Triangle pulse':
+      t = 1 - Math.abs(2 * x - 1);
+      break;
+    case 'Sine pulse':
+      t = Math.sin(Math.PI * x);
+      break
+  }
+  return a + (b - a) * Math.max(0, Math.min(t, 1))
 }
 
 function rfTest() {

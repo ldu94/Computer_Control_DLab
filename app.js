@@ -34,7 +34,7 @@ let p = emptySequence(),
   filter = 'All',
   saved = '';
 try {
-  let raw = localStorage.getItem('cicero1');
+  let raw = localStorage.getItem('goreblaster1') ?? localStorage.getItem('cicero1');
   if (raw) {
     JSON.parse(raw);
     saved = raw
@@ -74,7 +74,7 @@ function persist() {
   try {
     if (p.channels.length || p.steps.length || p.vars.length) {
       saved = JSON.stringify(p);
-      localStorage.setItem('cicero1', saved)
+      localStorage.setItem('goreblaster1', saved)
     }
   } catch {
     log('Browser storage unavailable. Save JSON to keep changes.')
@@ -293,7 +293,8 @@ function trace(c, k, id = null, large = false) {
     Y = y => h - (large ? 6 : 3) - (h - (large ? 24 : 6)) * (y - lo) / (hi - lo);
   for (let f of frames) {
     let v = f.out[j].values[k],
-      n = v[2] === 'Smooth' ? 30 : 1;
+      n = typeof v === 'number' || ['Linear', 'Hold'].includes(v[2]) ? 1 : v[2] === 'Gaussian pulse' ? 256 :
+      80;
     for (let r = 0; r <= n; r++) {
       let t = f.start + (f.end - f.start) * r / n;
       path += (path ? 'L' : 'M') + X(t) + ',' + Y(sample(v, (t - f.origin) / f.span))
@@ -315,14 +316,94 @@ function trace(c, k, id = null, large = false) {
   return `<svg viewBox="${large?'-54 0 1020 198':'0 0 120 44'}" preserveAspectRatio="none">${grid}<path d="${path}" stroke="${color}" stroke-width="${large?1.5:1}" fill="none" vector-effect="non-scaling-stroke"/></svg>`
 }
 
+// Look up the inherited start even while editing a disabled step or an override.
+const inherited = new WeakMap();
+
+function refreshInheritance() {
+  let vars = plan?.variables;
+  if (!vars) {
+    try {
+      vars = resolveVariables(p, p.iteration).variables
+    } catch {
+      vars = {}
+    }
+  }
+  const num = x => String(x).startsWith('$') ? vars[String(x).slice(1)] : Number(x);
+  for (const c of p.channels) {
+    if (!['Analog', 'DDS', 'RWG'].includes(c.type)) continue;
+    for (const k of fields(c.type)) {
+      let previous = initialValue(k);
+      for (const s of p.steps) {
+        const v = c.cells[s.id][k];
+        inherited.set(v, previous);
+        if (s.enabled) {
+          try {
+            previous = sample(waveform(v, k, previous, num, false), 1)
+          } catch {
+            previous = NaN
+          }
+        }
+      }
+    }
+  }
+}
+
+function setParameter(o, k, value) {
+  if (k === 0 && inherited.has(o)) {
+    if (value === '') {
+      if (!hasEnd(o[2])) o.splice(0, o.length, null, null, 'Continue');
+      else o[0] = null;
+      return
+    }
+    if (o[2] === 'Continue') o[2] = 'Hold'
+  }
+  o[k] = value
+}
+
+function inheritedStart(v) {
+  return inherited.has(v) && (v[2] === 'Continue' || v[0] == null || v[0] === '')
+}
+
+function startValue(v) {
+  return inheritedStart(v) ? inherited.get(v) : v[0]
+}
+
+function changeShape(v, mode) {
+  const from = v[2],
+    opt = shapeOptions[mode];
+  if (mode === 'Continue') {
+    v.splice(0, v.length, null, null, mode);
+    return
+  }
+  const a = startValue(v);
+  const start = mode === 'Hold' ? a : inheritedStart(v) ? null : v[0];
+  const end = hasEnd(from) ? v[1] : a;
+  v.splice(0, v.length, start, end, mode);
+  if (opt) v.push(opt.value)
+}
+
+function curveFields(v, k) {
+  const mode = v[2],
+    option = shapeOptions[mode];
+  return [
+    sel(mode, shapes, x => changeShape(v, x)),
+    parameter(v, 0, k + ' start'),
+    hasEnd(mode) ? parameter(v, 1, k + (isPulse(mode) ? ' peak' : ' end')) : '',
+    option ? lab(option.name, parameter(v, 3, option.name)) : ''
+  ]
+}
+
 function parameter(o, k, label) {
-  const value = String(o[k]).trim(),
+  const auto = k === 0 && inheritedStart(o);
+  const value = auto ? '' : String(o[k]).trim(),
     linked = value.startsWith('$'),
     name = value.slice(1);
   const resolved = plan?.variables[name];
-  const hint = (linked ? name + ' = ' + (resolved ?? 'unresolved') + ' · ' : '') +
-    'Right-click to select a variable';
-  return `<input class="parameter${linked?' linked':''}" aria-label="${esc(label)}" title="${esc(hint)}" data-param="${hook(e=>pickVariable(e,o,k,label))}" data-change="${hook(v=>o[k]=v.trim())}" value="${esc(value)}" ${linked?'readonly':''}>`
+  const hint = (auto ? 'Continue from the previous endpoint. Type to override. ' : linked ? name + ' = ' + (
+    resolved ?? 'unresolved') + ' · ' : '') + 'Right-click to select a variable';
+  const placeholder = auto ? '↳ ' + (Number.isFinite(startValue(o)) ? +startValue(o).toPrecision(7) : '—') :
+    '';
+  return `<input class="parameter${linked?' linked':''}${auto?' inherited':''}" aria-label="${esc(label)}" title="${esc(hint)}" data-param="${hook(e=>pickVariable(e,o,k,label))}" data-change="${hook(v=>setParameter(o,k,v.trim()))}" placeholder="${esc(placeholder)}" value="${esc(value)}" ${linked?'readonly':''}>`
 }
 
 function popMenu(e, title, html) {
@@ -346,9 +427,10 @@ function tracePicker(e, c, s) {
     title = c.name + ' · ' + (c.override ? 'Override' : s.name);
   const entries = fields(c.type).flatMap(k => {
     const v = cell[k];
-    return (c.override || v[2] === 'Hold' ? [0] : [0, 1]).map(i => {
-      const name = k + (c.override || v[2] === 'Hold' ? '' : i ? ' end' : ' start');
-      return btn(esc(name) + '<span>' + esc(v[i]) + '</span>', () => {
+    return (c.override || !hasEnd(v[2]) ? [0] : shapeOptions[v[2]] ? [0, 1, 3] : [0, 1]).map(i => {
+      const name = k + (c.override || !hasEnd(v[2]) ? '' : i === 3 ? ' ' + shapeOptions[v[2]].name :
+        i ? (isPulse(v[2]) ? ' peak' : ' end') : ' start');
+      return btn(esc(name) + '<span>' + esc(i === 0 ? startValue(v) : v[i]) + '</span>', () => {
         si = p.steps.indexOf(s);
         ci = p.channels.indexOf(c);
         lane = k;
@@ -360,7 +442,7 @@ function tracePicker(e, c, s) {
 }
 
 function pickVariable(e, o, k, label) {
-  const raw = String(o[k]).trim(),
+  const raw = String(k === 0 ? startValue(o) : o[k]).trim(),
     linked = raw.startsWith('$');
   let values = {};
   try {
@@ -368,7 +450,8 @@ function pickVariable(e, o, k, label) {
   } catch {}
   const manual = linked ? values[raw.slice(1)] ?? '' : raw;
   const options = p.vars.map(v => btn(esc(v.name) + '<span>' + esc(values[v.name] ?? '?') + ' ' + esc(v
-      .unit || '') + (v.list ? ' · List ' + v.list : '') + '</span>', () => o[k] = '$' + v.name, raw ===
+      .unit || '') + (v.list ? ' · List ' + v.list : '') + '</span>', () => setParameter(o, k, '$' + v
+      .name), raw ===
     '$' + v.name ? 'active' : '')).join('');
   const create = p.locked ? '' :
     '<hr><label>New variable<input id="bindName" placeholder="Name"></label><select id="bindSource"><option value="0">Manual</option>' +
@@ -376,10 +459,11 @@ function pickVariable(e, o, k, label) {
     .join('') + '</select>' + btn('Create and link', () => {
       let name = $('bindName').value.trim();
       if (!name) throw Error('Enter a variable name');
-      o[k] = '$' + addVariable(+$('bindSource').value, name, manual || 0)
+      setParameter(o, k, '$' + addVariable(+$('bindSource').value, name, manual || 0))
     });
-  popMenu(e, label, btn('Manual' + (linked ? ' · unlink' : '') + '<span>' + esc(manual) + '</span>', () => o[
-      k] = manual) +
+  popMenu(e, label, btn('Manual' + (linked ? ' · unlink' : '') + '<span>' + esc(manual) + '</span>', () =>
+      setParameter(o, k, manual)) + (k === 0 && inherited.has(o) ? btn('Continue previous', () =>
+      changeShape(o, 'Continue')) : '') +
     '<div class="choices">' + options + '</div>' + create + btn('Variables and lists (F7)', () => go(6)))
 }
 
@@ -389,10 +473,8 @@ function cellEdit(c, x, constant = false) {
   if ('Command' in x) return lab('Device command', edit(x, 'Command'));
   return fields(c.type).map(k => {
       let v = x[k];
-      return constant ? lab(k, parameter(v, 0, k + ' start')) : '<h3>' + k + '</h3>' + line(choose(v, 2, [
-        'Hold', 'Linear',
-        'Smooth'
-      ]), parameter(v, 0, k + ' start'), v[2] !== 'Hold' ? parameter(v, 1, k + ' end') : '')
+      return constant ? lab(k, parameter(v, 0, k + ' start')) : '<h3>' + k + '</h3>' + line(...curveFields(
+        v, k))
     }).join('') +
     '<p class="muted">Right-click a number to link a variable. Ramps use start and end values.</p>'
 }
@@ -451,7 +533,8 @@ function laneValue(c, k, i) {
   if (k === 'TTL') return cell ? 'High' : 'Low';
   const fmt = v => esc(typeof v === 'string' && v.startsWith('$') ? v : Number.isFinite(+v) ? +Number(v)
     .toPrecision(6) : v);
-  return fmt(cell[0]) + (cell[2] !== 'Hold' && !c.override ? ' → ' + fmt(cell[1]) : '') + ' ' + units[k]
+  return (inheritedStart(cell) ? '↳ ' : '') + fmt(startValue(cell)) + (hasEnd(cell[2]) && !c.override ? (
+    isPulse(cell[2]) ? ' ↗ ' : ' → ') + fmt(cell[1]) : '') + ' ' + units[k]
 }
 
 function track(c, j) {
@@ -651,7 +734,7 @@ function channels() {
   const info = inventory;
   return '<div class="managerTop"><h2>Channel Manager</h2>' + btn('Scan hardware', scan, 'blue', !
       serverToken || busyScan || !!access) + btn('Hardware details', () => go(10)) + btn('Manual address',
-    () => assignChannel(null)) + btn('Back to sequence', () => go(0)) + '</div>' +
+      () => assignChannel(null)) + btn('Back to sequence', () => go(0)) + '</div>' +
     '<p>' + (!serverToken ? 'Offline · start the local server to scan.' : esc(serviceMessage)) + ' &nbsp; ' +
     (info ? info.ports.length + ' serial interfaces · ' + info.usb.length + ' USB devices · ' + info.cards
       .length + ' detected cards' : '') + '</p>' +
@@ -690,7 +773,8 @@ function overrides() {
     line(btn('Release all', () => p.channels.forEach(c => c.override = null)), btn('Preview outputs', () =>
       go(5), 'blue')) + table(['Channel', 'Address', 'Sequence / override', 'Forced value'], p.channels.map(
       c => [esc(c.name), esc(c.port), btn(c.override ? 'Release' : 'Override', () => c.override = c
-        .override ? null : blank(c.type), c.override ? 'blue' : ''), c.override ? cellEdit(c, c.override,
+        .override ? null : blank(c.type, 'Hold'), c.override ? 'blue' : ''), c.override ? cellEdit(c, c
+        .override,
         true) : 'Follow sequence']))
 }
 
@@ -726,18 +810,17 @@ function waves() {
       x => x.id === id)), ...fs.map(k => btn(k, () => key = k, k === key ? 'active' : '')), btn('Override',
       () => go(1))) + '<p>' + esc(c.port) + (c.override ? ' · Override active. Graph shows forced output.' :
       ' · Right-click a number to link a variable. Time axis follows timestep durations.') +
-    '</p>' + envelopeStack(c, fs) + table(['Timestep', 'Duration (ms)', 'Shape', key +
-      ' start', key + ' end', 'Preview'
+    '</p><p>↳ follows the previous enabled endpoint. Type a value to override. Clear a start field to follow again. Pulses return to their start value.</p>' +
+    envelopeStack(c, fs) + table(['Timestep', 'Duration (ms)', 'Shape', key +
+      ' start', key + ' end / peak', 'Parameter', 'Preview'
     ], p.steps.map((s, i) => {
       let v = c.cells[s.id][key];
       return [btn(esc(s.name), () => {
-          si = i;
-          go(0)
-        }), edit(s, 'ms'), choose(v, 2, ['Hold', 'Linear', 'Smooth']), parameter(v, 0, key + ' start'),
-        v[2] === 'Hold' ?
-        '—' : parameter(v, 1, key + ' end'), '<div style="width:145px;height:45px">' + trace(c, key, s
-          .id) + '</div>'
-      ]
+        si = i;
+        go(0)
+      }), edit(s, 'ms'), ...curveFields(v, key), '<div style="width:145px;height:45px">' + trace(c,
+        key, s
+        .id) + '</div>']
     }))
 }
 
@@ -825,6 +908,7 @@ function render() {
     plan = null;
     err = e.message
   }
+  refreshInheritance();
   $('menu').innerHTML = btn('File ▾', () => menu('File', btn('New sequence', () => replace(emptySequence())) +
       btn('Restore last autosave', () => replace(JSON.parse(saved)), '', !saved) + btn('RF0 amplitude scan',
         () => replace(benchScan())) + btn('RF0 bench test', () => replace(

@@ -122,3 +122,73 @@ linked.vars[4].values = 'scaled+1';
 assert.throws(() => compile(linked), /Circular/);
 linked.vars[4].values = '1/0';
 assert.throws(() => compile(linked), /Invalid equation/);
+
+// A split frame must retain its parent timestep's waveform. Only completed
+// enabled steps determine the next setting, independently for each parameter.
+const {
+  blank,
+  sample,
+  shapes,
+  shapeOptions,
+  isPulse
+} = require('node:vm').runInNewContext(
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') +
+  ';({blank,sample,shapes,shapeOptions,isPulse})');
+const seq = rfTest();
+seq.steps = ['a', 'b', 'c', 'd'].map(id => ({
+  id,
+  name: id,
+  enabled: id !== 'c',
+  ms: 1
+}));
+seq.channels = ['RWG', 'DDS', 'Analog', 'Digital'].map((type, i) => ({
+  id: 'ch' + i,
+  type,
+  name: type,
+  port: type,
+  cells: Object.fromEntries(seq.steps.map(s => [s.id, blank(type)]))
+}));
+seq.vars = [{
+  name: 'level',
+  values: '0.3,0.6'
+}];
+const [rf, dds, analog, ttl] = seq.channels.map(c => c.cells);
+rf.a.MHz = [91, 92, 'Linear'];
+rf.b.Amplitude = [null, '$level', 'Cosine'];
+rf.c.MHz = [120, 120, 'Hold'];
+dds.a['Phase °'] = [0, 45, 'Minimum jerk'];
+analog.a.V = [-2, 3, 'Linear'];
+analog.b.V = [null, 7, 'Gaussian pulse', 12];
+ttl.a.TTL = 1;
+seq.pulses = [{
+  name: 'split',
+  ch: 'ch3',
+  start: 'b',
+  end: 'b',
+  a: 250,
+  b: -250,
+  value: 1
+}];
+for (let i = 0; i < 2; i++) {
+  const frames = compile(seq, i).frames;
+  assert.equal(frames.length, 5);
+  const end = frames.at(-1).out;
+  assert.equal(end[0].values.MHz[0], 92);
+  assert.equal(end[0].values.Amplitude[0], i ? 0.6 : 0.3);
+  assert.equal(end[0].values.Amplitude[2], 'Hold');
+  assert.equal(end[1].values['Phase °'][0], 45);
+  assert.equal(end[2].values.V[0], 3);
+  assert.equal(end[3].values.TTL, 0);
+  assert.equal(frames[2].out[3].values.TTL, 1);
+  assert.equal(frames[3].out[2].values.V[0], 3);
+}
+seq.steps.reverse();
+assert.equal(compile(seq).frames[0].out[0].values.MHz[0], 100);
+assert.equal(compile(seq).frames[0].out[2].values.V[0], 0);
+for (const mode of shapes.slice(2)) {
+  const v = [2, 4, mode, shapeOptions[mode]?.value];
+  assert.equal(sample(v, 0), 2);
+  assert.equal(sample(v, 1), isPulse(mode) ? 2 : 4);
+  if (isPulse(mode)) assert.equal(sample(v, .5), 4);
+  for (let i = 0; i <= 100; i++) assert.ok(sample(v, i / 100) >= 2 && sample(v, i / 100) <= 4)
+}
