@@ -218,13 +218,14 @@ function resolveTriggers(p, steps, pulses, num, check, review) {
     for (const s of steps) {
       const r = c.cells[s.id].rack;
       if (r?.kind !== 'pre') continue;
+      const policy = r.policy === 'block' ? 'skip' : r.policy;
       const lead = num(r.gate[0]),
         start = s.start - lead;
       const width = r.untilEnd ? s.end - start : num(r.gate[1]),
         end = start + width;
       const tag = c.name + ' / ' + s.name + ' / ' + r.name;
       check(Number.isSafeInteger(lead) && lead > 0 && Number.isSafeInteger(width) && width > 0 && [0, 1]
-        .includes(r.level) && ['block', 'force', 'skip'].includes(r.policy), tag +
+        .includes(r.level) && ['force', 'skip'].includes(policy), tag +
         ' · Use positive integer µs and a valid policy');
       if (start < 0 || end > s.end) {
         const error = tag + ' · ' + (start < 0 ? 'Add at least ' + (-start) + ' µs before this step' :
@@ -238,7 +239,7 @@ function resolveTriggers(p, steps, pulses, num, check, review) {
           end,
           lead,
           value: r.level,
-          policy: r.policy,
+          policy,
           issues: [error],
           error,
           blocked: true,
@@ -275,16 +276,12 @@ function resolveTriggers(p, steps, pulses, num, check, review) {
         end,
         lead,
         value: r.level,
-        policy: r.policy,
+        policy,
         issues: [...issues],
-        blocked: conflict && r.policy === 'block',
-        skipped: conflict && r.policy === 'skip'
+        blocked: false,
+        skipped: conflict && policy === 'skip'
       };
       triggers.push(event);
-      if (event.blocked) {
-        event.error = tag + ' · TTL conflict ' + start + '–' + end + ' µs: ' + event.issues.join(', ');
-        if (!review) throw Error(event.error)
-      }
       if (!event.blocked && !event.skipped) layers.unshift(event);
     }
   }
@@ -714,4 +711,118 @@ function expectedPulse(plan, event, j) {
     end: back ? back.start + event.lead : null,
     level: event.value
   }
+}
+
+// Integral of the frequency envelope in MHz over normalized step time.
+// Multiplying by the step duration in microseconds gives carrier cycles.
+function frequencyArea(v, x) {
+  const [a, b, shape, k] = v;
+  if (shape === 'Hold' || a === b && shape !== 'Piecewise linear') return a * x;
+  let u;
+  switch (shape) {
+    case 'Piecewise linear': {
+      let t = 0,
+        y = a,
+        sum = 0;
+      for (const [end, next] of [...k, [1, b]]) {
+        const w = Math.min(x, end) - t;
+        sum += w * (y + (next - y) * w / (end - t) / 2);
+        if (x <= end) return sum;
+        y = next;
+        t = end
+      }
+      return sum
+    }
+    case 'Linear':
+      u = x * x / 2;
+      break;
+    case 'Smooth':
+      u = x ** 3 * (1 - x / 2);
+      break;
+    case 'Minimum jerk':
+      u = x ** 4 * (2.5 - 3 * x + x * x);
+      break;
+    case 'Cosine':
+      u = (x - Math.sin(Math.PI * x) / Math.PI) / 2;
+      break;
+    case 'Power':
+      u = x ** (k + 1) / (k + 1);
+      break;
+    case 'Exponential':
+      u = Math.abs(k) < 1e-5 ? x * x / 2 + k * x * x * (2 * x - 3) / 12 :
+        (Math.expm1(k * x) / k - x) / Math.expm1(k);
+      break;
+    case 'Triangle pulse':
+      u = x <= .5 ? x * x : .5 - (1 - x) ** 2;
+      break;
+    case 'Sine pulse':
+      u = (1 - Math.cos(Math.PI * x)) / Math.PI;
+      break;
+    default: {
+      // Composite Simpson quadrature for Gaussian frequency pulses.
+      const n = 512;
+      let sum = sample(v, 0) + sample(v, x);
+      for (let i = 1; i < n; i++) sum += (i % 2 ? 4 : 2) * sample(v, x * i / n);
+      return sum * x / (3 * n)
+    }
+  }
+  return a * x + (b - a) * u
+}
+
+function timeSegments(plan, j, carry) {
+  let phase = [];
+  const rows = [];
+  for (const frame of plan.frames) {
+    const r = frame.out[j],
+      v = r.values;
+    if ('TTL' in v) {
+      rows.push({
+        start: frame.start,
+        end: frame.end,
+        step: frame.step,
+        value: () => v.TTL
+      });
+      continue
+    }
+    // TTL cuts do not restart the oscillator or envelope.
+    if (frame.start !== frame.origin) continue;
+    const {
+      origin: start,
+      span
+    } = frame;
+    const row = {
+      start,
+      end: start + span,
+      step: frame.step
+    };
+    rows.push(row);
+    if (v.V) {
+      row.value = t => sample(v.V, (t - start) / span);
+      continue
+    }
+    const tones = r.tones || [
+      [0, 0, 0]
+    ];
+    const seeds = tones.map((_, i) => carry ? (phase[i] ?? 0) : 0);
+    const cycles = (x, i) => seeds[i] + span * (frequencyArea(v.MHz, x) + x * tones[i][0]);
+    const freq = v.MHz;
+    row.maxMHz = Math.max(freq[0], freq[1], ...(freq[2] === 'Piecewise linear' ? freq[3].map(x => x[1]) :
+    [])) +
+      Math.max(...tones.map(t => t[0]));
+    row.bound = t => r.tones ? tones.reduce((sum, t) => sum + t[1], 0) : sample(v.Amplitude, (t - start) /
+      span);
+    if (tones.length === 1) row.phase = t => {
+      const x = (t - start) / span;
+      return cycles(x, 0) % 1 * 360 + (r.tones ? tones[0][2] : sample(v['Phase °'], x))
+    };
+    row.value = t => {
+      const x = (t - start) / span;
+      return tones.reduce((sum, [off, a, d], i) => {
+        const angle = cycles(x, i) % 1 + (r.tones ? d : sample(v['Phase °'], x)) / 360;
+        return sum + (r.tones ? a : sample(v.Amplitude, x)) * Math.sin(2 * Math.PI * angle)
+      }, 0)
+    };
+    phase = tones.map((_, i) => cycles(1, i) % 1)
+  }
+  return rows
 }

@@ -51,6 +51,12 @@ The **Voltage / TTL** column shows programmed analog volts and HIGH/LOW states. 
 
 At an internal boundary the cursor shows the beginning of the next step. Right-click a header and choose **Output timestep** to inspect the ending side instead. The preview takes the last resolved TTL state and exact envelope endpoints, including any inherited tone bank. **Simulate hold** plays a single constant step with the selected duration (default 1 s, range 0.5–8000 ms). GPIB and serial commands are excluded. Hardware requires a live connection, resolved trigger warnings, no active overrides, explicit confirmation and successful adapter validation. Unsupported channels such as DDS prevent live output. The adapter requests idle after the hold. Stop cannot interrupt a running hardware shot.
 
+### Time zoom
+
+Right-click a timestep header and choose **Zoom to boundary**. This centers on the end of the step, or the start of the final step. **Time zoom** in the bottom bar opens around the cursor. Choose the channel and boundary, scroll to zoom, drag to pan or use + and −. **Show cycles** centers eight RF cycles, **Fit sequence** shows the whole shot and **Reset zoom** returns to the original reference. **Back to sequence** restores the unchanged timeline. Wide RF views use an envelope to avoid aliasing.
+
+Gold marks the reference. Δ is the simulated right value minus the left value. For a single RF tone, Δφ compares phase modulo 360°. Continuous phase integrates frequency across enabled steps, applying programmed phase as an offset. Multi-tone phase is carried by tone row. Restart each step resets accumulated cycles at each timestep. Neither preview changes output or establishes physical phase behavior. Trigger cuts inside steps do not reset phase.
+
 ### Camera and shutter pre-triggers
 
 Open a digital slot on the **target** step and choose **Pre-trigger**. For a shutter opening 2 ms early, use a 2000 µs lead and **Through step end**. For a camera edge 1000 µs before the target followed by 500 µs of active output, choose **Fixed width** and enter 500 µs. Width is measured from the early edge. The rest of the anchor step uses its base level. Right-click timing fields to link variables. Select **Low → High** or **High → Low** and prepare the preceding line at the starting level. Changing direction sets the target step's base level. The strip charts show the electrical output. A yellow dashed pulse shows the predicted response on the timeline and in the plug-in. Both resolved edges are shifted by the configured lead. This assumes identical opening and closing delays. If the line never returns within the sequence, the end remains open. The prediction is suppressed when there is no resolved leading transition. The preview then uses a gray guide for the step boundary.
@@ -59,9 +65,8 @@ The amber band marks the request across earlier steps. Click the µs badge to ed
 
 A default low cell is available for an early pulse. Explicit low holds, high cells, pulse trains, F7 pulses, other pre-triggers and missing edges can produce conflicts. Older files cannot distinguish explicit low from default low. Reapply Hold → Low to protect a low interval. A channel override takes precedence.
 
-- **Block run** is the default. Resolve the conflict before applying. A later move or parameter change that introduces a conflict disables execution.
 - **Pre-trigger wins** replaces just the requested interval. Later anchor steps take precedence over earlier ones. Inspect the preview for split or merged pulses. A line already at the active level may have no new edge.
-- **Skip entire trigger** preserves existing output whenever a conflict occurs. The trigger still runs on iterations without conflicts.
+- **Skip entire trigger** (default, including older block policies) preserves existing output whenever a conflict occurs. The trigger still runs on iterations without conflicts.
 
 Requests cannot begin before the sequence or end beyond the anchor step. Add a lead-in step if needed. Configure the opposite idle level before an active-low edge. Hardware limits still apply to every resulting frame, including the 500 µs minimum in the current adapter.
 

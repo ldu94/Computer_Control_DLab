@@ -1963,3 +1963,23 @@ aside .line label {
 #valueBody thead { position:static }
 .timeBar input[type=range] { height:14px; background:transparent }
 #valueWindow button { line-height:16px }
+
+#timeScope {
+  width:min(1100px,95vw);
+  padding:18px;
+  background:#202631;
+  border-radius:8px;
+  box-shadow:0 22px 70px #0009;
+}
+#timeScope .scopeTools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px }
+#timeScope button { display:inline-block; width:auto; margin:0; text-align:center; min-width:30px }
+#timeScope select { max-width:32vw }
+#timeScope strong { color:var(--hi); font-size:15px; margin-right:10px }
+#scopePlot { background:#10161e; cursor:grab; touch-action:none; border:1px solid #404954; user-select:none }
+#scopePlot:active { cursor:grabbing }
+#scopePlot svg { width:100%; height:clamp(220px,36vh,380px); display:block; pointer-events:none }
+#scopePlot text { fill:#afbed0; font:12px ui-monospace, monospace }
+#scopeStats { color:#ffdc88; font:13px ui-monospace, monospace; margin:14px 0 8px }
+#scopeHelp { color:#b6c5d3; line-height:1.6 }
+#timeScope #scopeBack { background:#2b5955; border-color:#47817a }
+.timeBar { overflow-x:auto }

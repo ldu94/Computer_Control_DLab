@@ -293,7 +293,18 @@ Fixed width|固定脉宽
 Through step end|保持至时间步结束
 Active level|有效电平
 On conflict|冲突处理
-Block run|阻止运行
+Time zoom|时间缩放
+Zoom to boundary|放大时间步边界
+Fit sequence|完整序列
+Reset zoom|重置缩放
+Show cycles|显示周期
+Continuous phase|连续相位
+Restart each step|每步重置相位
+Reference|参考时间
+Span|时间范围
+Envelope only. Zoom in to resolve cycles.|当前仅显示包络，放大即可查看振荡周期。
+Wheel to zoom, drag to pan. Times are relative to the gold reference.|滚轮缩放，拖动平移。时间相对于金色参考线显示。
+Simulated phase model. Δ is the signal jump at the boundary, not a hardware measurement.|相位采用仿真模型。Δ 表示边界处的信号跳变量，非硬件实测值。
 Pre-trigger wins|预触发优先
 Skip entire trigger|跳过整个触发
 Skipped|已跳过

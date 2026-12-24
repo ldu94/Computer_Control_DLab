@@ -192,6 +192,10 @@ function replace(q) {
       }
     }))
   });
+  for (const c of q.channels)
+    for (const cell of Object.values(c.cells)) {
+      if (cell.rack?.kind === 'pre' && cell.rack.policy === 'block') cell.rack.policy = 'skip'
+    }
   p = q;
   cursorUs = 0;
   si = ci = page = 0;
@@ -433,6 +437,187 @@ function outputStep(i) {
         .busy)))
 }
 
+// Time zoom is an inspection view. Never change the compiled shot or the grid zoom.
+function openScope(at = cursorUs, preferRF = false) {
+  const shot = plan;
+  if (!shot) return;
+  const channels = p.channels.map((c, j) => ({
+    ...c,
+    j
+  })).filter(c => !fields(c.type).includes('Command'));
+  if (!channels.length) return;
+  const rf = c => ['DDS', 'RWG'].includes(c.type);
+  let channel = channels.find(c => c.j === ci && (!preferRF || rf(c))) || channels.find(rf) || channels[0];
+  const dialog = document.createElement('dialog');
+  dialog.id = 'timeScope';
+  const options = channels.map(c => '<option value="' + c.j + '">' + esc(c.name) + ' · ' + esc(c.port) +
+    '</option>').join('');
+  const marks = shot.steps.slice(1).map((s, i) => '<option value="' + s.start + '">' + esc(shot.steps[i]
+    .name) + ' → ' + esc(s.name) + '</option>').join('');
+  dialog.innerHTML = '<div class="scopeTools"><strong>' + tr('Time zoom') +
+    '</strong><select id="scopeChannel" aria-label="Channel">' + options +
+    '</select><select id="scopeMark" aria-label="Boundary"><option value="">' + tr('Cursor') + '</option>' +
+    marks + '</select>' +
+    '<b class="space"></b><button id="scopeBack">' + tr('Back to sequence') + ' ×</button></div>' +
+    '<div class="scopeTools"><button id="zoomOut">−</button><button id="zoomIn">+</button><button id="cycles">' +
+    tr('Show cycles') + '</button>' +
+    '<button id="fitTime">' + tr('Fit sequence') + '</button><button id="resetTime">' + tr('Reset zoom') +
+    '</button>' +
+    '<b class="space"></b><select id="phaseModel"><option>' + tr('Continuous phase') + '</option><option>' +
+    tr('Restart each step') + '</option></select></div>' +
+    '<div id="scopePlot"></div><div id="scopeStats"></div><p id="scopeHelp"></p>';
+  document.body.append(dialog);
+  const plot = $('scopePlot'),
+    mark = $('scopeMark'),
+    model = $('phaseModel');
+  $('scopeChannel').value = channel.j;
+  let rows, origin = at,
+    center = at,
+    span = 1,
+    drag;
+  const format = n => Number(n.toPrecision(6));
+  const time = t => Math.abs(t) < span * 1e-8 ? '0' : Math.abs(t) < 1 ? format(t * 1000) + ' ns' : Math.abs(
+    t) < 1000 ? format(t) + ' µs' : format(t / 1000) + ' ms';
+  const around = () => rows.filter(r => r.start <= origin && r.end >= origin);
+
+  function fitCycles() {
+    const near = around();
+    span = rf(channel) ? 8 / Math.max(...near.map(r => r.maxMHz)) : Math.min(...near.map(r => r.end - r
+      .start));
+    center = origin;
+    draw()
+  }
+
+  function reset() {
+    rows = timeSegments(shot, channel.j, model.selectedIndex === 0);
+    mark.value = shot.steps.some(s => s.start === origin && origin > 0) ? String(origin) : '';
+    model.hidden = !rf(channel);
+    $('cycles').hidden = !rf(channel);
+    fitCycles()
+  }
+
+  function draw() {
+    span = Math.min(shot.total, Math.max(.0001, span));
+    center = Math.max(span / 2, Math.min(shot.total - span / 2, center));
+    const left = center - span / 2,
+      right = center + span / 2;
+    const visible = rows.filter(r => r.start < right && r.end > left);
+    const envelope = rf(channel) && visible.some(r => span * r.maxMHz > 80);
+    const X = t => ((t - left) * 1000 / span).toFixed(3);
+    let max = 1e-12;
+    const paths = visible.map(r => {
+      const a = Math.max(left, r.start),
+        b = Math.min(right, r.end);
+      const n = channel.type === 'Digital' ? 1 : Math.max(4, Math.ceil((b - a) / span * 2048));
+      const points = Array.from({
+        length: n + 1
+      }, (_, i) => {
+        const t = i === n ? b : a + (b - a) * i / n,
+          y = envelope ? r.bound(t) : r.value(t);
+        max = Math.max(max, Math.abs(y));
+        return [X(t), y]
+      });
+      return points
+    });
+    if (max < 1e-10) max = 1;
+    const Y = y => (120 - 99 * y / max).toFixed(3);
+    let svg = '<svg viewBox="0 0 1000 265" preserveAspectRatio="none">';
+    for (let i = 0; i <= 10; i++) {
+      const x = i * 100;
+      svg += '<path d="M' + x + ' 0V228" stroke="#303944"/>';
+      if (i % 2 === 0 || i === 5) svg += '<text x="' + x + '" y="251" text-anchor="' + (i === 0 ? 'start' :
+        i === 10 ? 'end' : 'middle') + '">' + time(left - origin + span * i / 10) + '</text>'
+    }
+    svg += '<path d="M0 120H1000" stroke="#536071"/>';
+    for (const s of shot.steps)
+      if (s.start >= left && s.start <= right)
+        svg += '<path d="M' + X(s.start) + ' 0V228" stroke="#9aa8bc" stroke-dasharray="3 4"/>';
+    if (origin >= left && origin <= right) svg += '<path d="M' + X(origin) +
+      ' 0V228" stroke="#ffcc58" stroke-width="2"/>';
+    paths.forEach((points, i) => {
+      const color = visible[i].start < origin ? '#62ddca' : '#98bbff';
+      const line = points.map(([x, y]) => x + ',' + Y(y)).join(' ');
+      if (envelope) svg += '<polygon fill="' + color + '" opacity=".36" points="' + line + ' ' + points
+        .slice().reverse().map(([x, y]) => x + ',' + Y(-y)).join(' ') + '"/>';
+      else svg += '<polyline points="' + line + '" fill="none" stroke="' + color +
+        '" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+      const last = paths[i - 1]?.at(-1);
+      if (last && !envelope && Math.abs(last[1] - points[0][1]) > max * 1e-6)
+        svg += '<path stroke="#ff876e" stroke-width="3" d="M' + last[0] + ' ' + Y(last[1]) + 'V' + Y(
+          points[0][1]) + '"/>'
+    });
+    plot.innerHTML = svg + '</svg>';
+    const near = around(),
+      unit = rf(channel) ? ' FS' : channel.type === 'Analog' ? ' V' : '';
+    const jump = near.length === 2 ? near[1].value(origin) - near[0].value(origin) : null;
+    const delta = near.length === 2 && near.every(r => r.phase) ? near[1].phase(origin) - near[0].phase(
+      origin) : null;
+    const phase = delta === null ? '' : '  ·  Δφ ' + Number((delta - 360 * Math.round(delta / 360)).toFixed(
+      5)) + '°';
+    $('scopeStats').textContent = tr('Reference') + ' ' + clockText(origin) + '  ·  ' + tr('Span') + ' ' +
+      time(span) + '  ·  ±' + format(max) + unit +
+      (jump === null ? '' : '  ·  Δ ' + (Math.abs(jump) < 1e-10 ? 0 : format(jump)) + unit) + phase;
+    $('scopeHelp').textContent = (envelope ? tr('Envelope only. Zoom in to resolve cycles.') + ' ' : '') +
+      tr('Wheel to zoom, drag to pan. Times are relative to the gold reference.') +
+      (rf(channel) ? ' ' + tr(
+        'Simulated phase model. Δ is the signal jump at the boundary, not a hardware measurement.') : '')
+  }
+  $('scopeChannel').onchange = e => {
+    channel = channels.find(c => c.j === +e.target.value);
+    reset()
+  };
+  mark.onchange = () => {
+    origin = mark.value === '' ? cursorUs : Number(mark.value);
+    fitCycles()
+  };
+  model.onchange = () => {
+    rows = timeSegments(shot, channel.j, model.selectedIndex === 0);
+    draw()
+  };
+  $('zoomIn').onclick = () => {
+    span /= 2;
+    draw()
+  };
+  $('zoomOut').onclick = () => {
+    span *= 2;
+    draw()
+  };
+  $('fitTime').onclick = () => {
+    span = shot.total;
+    draw()
+  };
+  $('cycles').onclick = fitCycles;
+  $('resetTime').onclick = () => {
+    origin = at;
+    reset()
+  };
+  $('scopeBack').onclick = () => dialog.close();
+  plot.onwheel = e => {
+    e.preventDefault();
+    const rect = plot.getBoundingClientRect(),
+      x = (e.clientX - rect.left) / rect.width - .5;
+    const next = Math.max(.0001, Math.min(shot.total, span * (e.deltaY > 0 ? 1.4 : 1 / 1.4)));
+    center += (span - next) * x;
+    span = next;
+    draw()
+  };
+  plot.onpointerdown = e => {
+    drag = [e.clientX, center];
+    plot.setPointerCapture(e.pointerId)
+  };
+  plot.onpointermove = e => {
+    if (drag) {
+      center = drag[1] - (e.clientX - drag[0]) * span / plot.clientWidth;
+      draw()
+    }
+  };
+  plot.onlostpointercapture = () => drag = null;
+  dialog.onkeydown = e => e.stopPropagation();
+  dialog.onclose = () => dialog.remove();
+  reset();
+  dialog.showModal()
+}
+
 function timeBar() {
   if (!plan) return '';
   return '<div class="timeBar"><b>' + tr('Cursor') + '</b><output id="clockText"></output>' +
@@ -440,6 +625,8 @@ function timeBar() {
     '<input id="timeNumber" type="number" min="0" max="' + plan.total + '" aria-label="Time (µs)"> µs' +
     '<label><input type="checkbox" id="followTime" ' + (followTime ? 'checked' : '') + '>' + tr(
       'Follow simulation') + '</label>' +
+    btn('Time zoom', () => openScope(cursorUs), '', !p.channels.some(c => !fields(c.type).includes(
+      'Command'))) +
     btn('Channel values', () => valuesOpen = !valuesOpen, valuesOpen ? 'blue' : '') + '</div>' +
     (valuesOpen ? '<section id="valueWindow"><div id="valueGrip">' + tr('Channel values') +
       '<b class="space"></b>' + (p.channels.some(c => ['RWG', 'DDS'].includes(c.type)) ? btn('RF voltages',
@@ -519,7 +706,10 @@ function initTime() {
 
 function stepMenu(i) {
   si = i;
-  menu('Timestep ' + (i + 1), btn('Output timestep', () => outputStep(i), 'blue', !plan || !p.steps[i]
+  const step = plan?.steps.find(s => s.id === p.steps[i].id);
+  menu('Timestep ' + (i + 1), btn('Zoom to boundary', () => openScope(step.end === plan.total ? step.start :
+    step.end, true), '', !step || !p.channels.some(c => !fields(c.type).includes('Command'))) + btn(
+    'Output timestep', () => outputStep(i), 'blue', !plan || !p.steps[i]
     .enabled) + btn('Insert before', () => addStep(false, si)) + btn('Insert after', () =>
     addStep()) + btn('Duplicate', () => addStep(true)) + btn('Move left', () => move(-1)) + btn(
     'Move right', () => move(1)) + btn('Delete', delStep, 'red'))
@@ -1020,7 +1210,7 @@ function sequence() {
       [61, 'Normal'],
       [92, 'Tall']
     ], v => height = +v) + btn('−', () => zoom = Math.max(98, zoom - 26)) + 'Zoom' + btn('+', () => zoom +=
-      26) + '</div>';
+      26) + btn('Reset zoom', () => zoom = 146) + '</div>';
   let heads = '<th class="corner"><strong>Channels</strong><span>Time in ms</span></th>';
   for (const [i, s] of p.steps.entries()) {
     const timing = plan?.steps.find(q => q.id === s.id);

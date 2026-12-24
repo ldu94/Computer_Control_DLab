@@ -84,7 +84,7 @@ function openRack(c, s) {
         gate: [100, 100],
         level: 1,
         untilEnd: false,
-        policy: 'block'
+        policy: 'skip'
       });
       return
     }
@@ -199,7 +199,6 @@ function openRack(c, s) {
             [0, 'High → Low']
           ])) +
         row(choose('On conflict', 'policy', [
-            ['block', 'Block run'],
             ['force', 'Pre-trigger wins'],
             ['skip', 'Skip entire trigger']
           ]),

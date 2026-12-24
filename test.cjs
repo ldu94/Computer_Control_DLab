@@ -321,7 +321,7 @@ const levels = () => compile(early).frames.map(f => f.out[0].values.TTL).join(''
 assert.equal(levels(), '01110');
 assert.equal(compile(early).triggers[0].start, 500);
 base.a.ttlSet = true;
-assert.throws(() => compile(early), /TTL conflict/);
+assert.equal(compile(early).triggers[0].skipped, true);
 delete base.a.ttlSet;
 early.pulses = [{
   ch: 'd',
@@ -332,7 +332,7 @@ early.pulses = [{
   b: -100,
   value: 0
 }];
-assert.throws(() => compile(early), /Protect/);
+assert.match(compile(early).triggers[0].issues.join(' '), /Protect/);
 pre.policy = 'skip';
 assert.equal(compile(early).triggers[0].skipped, true);
 assert.ok(!levels().includes('1'));
@@ -346,14 +346,14 @@ pre.gate[0] = 2001;
 assert.throws(() => compile(early), /before this step/);
 pre.gate[0] = 500;
 base.b.TTL = 1;
-assert.throws(() => compile(early), /No leading edge/);
+assert.match(compile(early).triggers[0].issues.join(' '), /No leading edge/);
 base.b.TTL = 0;
 base.b.rack = {
   kind: 'train',
   name: 'Burst',
   gate: [100, 50, 200, 4]
 };
-assert.throws(() => compile(early), /Burst/);
+assert.match(compile(early).triggers[0].issues.join(' '), /Burst/);
 delete base.b.rack;
 early.vars = [{
   name: 'lead',
@@ -455,3 +455,28 @@ assert.equal(voltageReadout({
     [1, .2, 0]
   ]
 }).join(','), '0.2,0.4');
+
+const {
+  timeSegments,
+  frequencyArea
+} = require('node:vm').runInNewContext(
+  require('fs').readFileSync(__dirname + '/engine.js', 'utf8') + ';({timeSegments,frequencyArea})');
+const scopeShot = rfTest();
+scopeShot.steps[0].ms = .001;
+scopeShot.steps.push({
+  ...scopeShot.steps[0],
+  id: 'second'
+});
+scopeShot.channels[0].cells.test.MHz = [100.25, 100.25, 'Hold'];
+scopeShot.channels[0].cells.second = blank('RWG');
+const carried = timeSegments(compile(scopeShot), 0, true),
+  reset = timeSegments(compile(scopeShot), 0, false);
+assert.ok(Math.abs(carried[0].value(1) - carried[1].value(1)) < 1e-10);
+assert.ok(Math.abs(reset[0].value(1) - reset[1].value(1) - .05) < 1e-10);
+assert.equal(carried[1].phase(1), 90);
+assert.equal(reset[1].phase(1), 0);
+assert.equal(frequencyArea([100, 110, 'Linear'], 1), 105);
+assert.equal(frequencyArea([100, 100, 'Piecewise linear', [
+  [.5, 110]
+]], 1), 105);
+assert.equal(timeSegments(timeline, 9, true).length, timeline.steps.length);
