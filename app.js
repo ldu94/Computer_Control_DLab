@@ -913,7 +913,7 @@ function durationField(step) {
   const options = durationUnits.map(u => '<option value="' + u + '" ' + (u === unit ? 'selected' : '') + '>' +
     unitLabel(u) + '</option>').join('');
   return '<span class="durationField">' + parameter(step, 'ms', tr('Duration') + ' (' + unitLabel(unit) +
-    ')') +
+      ')') +
     '<select aria-label="' + tr('Duration unit') + '" data-change="' + hook(u => step.durationUnit = u) +
     '">' + options + '</select></span>'
 }
@@ -1133,6 +1133,7 @@ function rfSummary(r) {
   if (!r.tones && r.values.Amplitude[2] === 'Hold' && r.values.Amplitude[0] === 0) return tr('Off');
   if (r.tones?.length > 1) return r.tones.length + ' tones · Σ ' +
     +r.tones.reduce((a, t) => a + t[1], 0).toPrecision(5) + ' FS';
+  if (r.hopCarrier) return r.values.MHz[0] + ' MHz · ' + tr('Frequency hop');
   const freq = r.values.MHz;
   return freq[2] === 'Hold' ? +freq[0].toPrecision(7) + ' MHz' + (r.phaseRef ? ' · ' + tr(r.phaseRef ===
     'step' ? 'Timestep start' : 'Sequence start') : '') : 'Frequency sweep'
@@ -1455,15 +1456,17 @@ function channels() {
   const rows = all.filter(r => (filter === 'All' || r.type === filter) && (sourceFilter === 'All sources' || r
     .source === sourceFilter));
   const info = inventory;
-  return '<div class="managerTop"><h2>Channel Manager</h2>' + btn('Scan hardware', scan, 'blue', !
-      serverToken || busyScan || !!access) + btn('Hardware details', () => go(9)) + btn('Manual address',
+  return '<div class="managerTop"><h2>Channel Manager</h2>' + btn(serverToken ? 'Scan hardware' :
+      'Open local Bridge', serverToken ? scan : () => go(9), 'blue', busyScan || !!access) + btn(
+      'Hardware details', () => go(9)) + btn('Manual address',
       () => assignChannel(null)) + btn('Back to sequence', () => go(0)) + '</div>' +
     '<p>' + (!serverToken ? 'Offline · start the local server to scan.' : esc(serviceMessage)) + ' &nbsp; ' +
     (info ? info.ports.length + ' serial interfaces · ' + info.usb.length + ' USB devices · ' + info.cards
       .length + ' detected cards' : '') + '</p>' +
     '<p>Only rack probe results identify installed resources. Configured addresses and simulation ports are listed separately.</p>' +
     '<div class="resourcePanes"><section><h3>Available resources</h3>' + line(sel(filter, ['All', ...types],
-      v => filter = v), sel(sourceFilter, ['All sources', 'Rack probe', 'Configured', 'Adapter address',
+      v => filter = v), sel(sourceFilter, ['All sources', 'Rack probe', 'Configured', 'Example layout',
+      'Adapter address',
       'Limits file', 'Simulation'
     ], v => sourceFilter = v)) +
     '<div id="resources">' + (rows.length ? table(['Type', 'Address', 'Source', ''], rows.map(r => [r.type,

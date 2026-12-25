@@ -44,13 +44,13 @@ function example() {
     }]
   };
   const data = [
-    ['Digital', 'MOT beams', 'main:0', '11100000'],
-    ['Digital', 'Repump', 'main:1', '11110010'],
-    ['Digital', 'Quadrupole', 'main:2', '11000000'],
-    ['Digital', 'Optical pump', 'main:3', '00010000'],
-    ['Digital', 'Imaging AOM', 'main:4', '00000010'],
-    ['Digital', 'Camera TTL', 'main:5', '00000000'],
-    ['Digital', 'Shutter', 'main:6', '11111110'],
+    ['Digital', 'MOT beams', 'main:1', '11100000'],
+    ['Digital', 'Repump', 'main:2', '11110010'],
+    ['Digital', 'Quadrupole', 'main:3', '11000000'],
+    ['Digital', 'Optical pump', 'main:4', '00010000'],
+    ['Digital', 'Imaging AOM', 'main:5', '00000010'],
+    ['Digital', 'Camera TTL', 'main:6', '00000000'],
+    ['Digital', 'Shutter', 'main:7', '11111110'],
     ['Analog', 'Coil current', 'flex:0', [4, [4, 7],
       [7, 0], 0, 0, 0, 0, 0
     ]],
@@ -477,6 +477,15 @@ function compile(p, index = p.iteration, review = false) {
           values['Phase °'] = [offset, offset, 'Hold']
         }
       }
+      if (c.type === 'RWG' && cell.rack?.kind === 'hop' && !c.override) {
+        const hopCarrier = num(cell.rack.carrier);
+        check(hopCarrier > 0 && Math.abs(values.MHz[0] - hopCarrier) < 125 &&
+          fields('RWG').every(k => values[k][2] === 'Hold'),
+          'Use a fixed carrier and an offset below 125 MHz');
+        reference = {
+          hopCarrier
+        }
+      }
       out.push({
         ...reference,
         ...(tones ? {
@@ -508,7 +517,7 @@ function compile(p, index = p.iteration, review = false) {
     const muted = r => !r.tones && r.values.Amplitude[2] === 'Hold' && r.values.Amplitude[0] === 0;
     const active = frames.find(f => !muted(f.out[j]));
     if (!active) continue;
-    const carrier = active.out[j].values.MHz[0];
+    const carrier = active.out[j].hopCarrier ?? active.out[j].values.MHz[0];
     for (const f of frames) {
       const r = f.out[j];
       if (r.off)
@@ -732,6 +741,11 @@ function endpointSequence(project, plan, stepId, ms) {
     const cell = {};
     for (const [key, value] of Object.entries(r.values))
       cell[key] = key === 'TTL' ? value : [value, value, 'Hold'];
+    if (r.hopCarrier) cell.rack = {
+      kind: 'hop',
+      name: 'Endpoint frequency',
+      carrier: r.hopCarrier
+    };
     if (r.tones) cell.rack = {
       kind: 'bank',
       name: 'Endpoint tones',
@@ -885,7 +899,9 @@ function timeSegments(plan, j, carry, programmed = false) {
       [0, 0, 0]
     ];
     const fixed = [v.MHz, v.Amplitude, v['Phase °']].every(w => w[2] === 'Hold');
-    const words = programmed && fixed && r.type === 'RWG' ? tones.map(([off, a, d]) => rwgWords(v.MHz[0], off,
+    const base = r.hopCarrier ?? v.MHz[0];
+    const words = programmed && fixed && r.type === 'RWG' ? tones.map(([off, a, d]) => rwgWords(base, off + (v
+        .MHz[0] - base),
       r.tones ? a : v.Amplitude[0], r.tones ? d : v['Phase °'][0])) : null;
     row.programmed = !!words;
     if (fixed && tones.length === 1) row.singleMHz = words ? words[0].mhz : v.MHz[0] + tones[0][0];

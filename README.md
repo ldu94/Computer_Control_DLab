@@ -25,7 +25,7 @@ The editor opens with zero channels and zero timesteps. File → Restore last au
 **Try a scan** — File → RF0 amplitude scan → Variables (F6) → Run Manager → Check list offline → Run List. The five one-second shots request 100 MHz at amplitudes 0.01 through 0.05. Event log lists saved runs. Select a run to download its log or restore its sequence.
 
 - **Hardware (F10)** scans at startup and on demand. Serial enumeration uses pyserial when available. USB inventory uses Windows PowerShell, macOS ioreg or Linux sysfs. These identify computer interfaces only. Main USB selection belongs to wys.intf_usb. The serial selector configures FLEX.
-- The server lists configured addresses separately from detected channels. The Limits file filter shows addresses from limits.json. Detection of individual cards requires a local vendor probe. No protocol for querying the Weiyi backplane was available in the sample. A trusted, read-only rack_probe.py beside server.py can print a JSON array such as `[{"slot":1,"model":"RWG","firmware":"1.0","ports":["rwg:1:0"]}]`. The optional probe runs when scanning, including at startup. Install only a vetted script. With a probe present, both configured RWG slots must match for live access.
+- The server lists configured addresses separately from detected channels. The Limits file filter shows addresses from limits.json. Detection of individual cards requires a local vendor probe. No protocol for querying the Weiyi backplane was available in the sample. A trusted, read-only rack_probe.py beside server.py can print a JSON array such as `[{"slot":1,"model":"RWG","firmware":"1.0","ports":["rwg:1:0"]}]`. The optional probe runs when scanning, including at startup. Install only a vetted script. With a probe present, all configured RWG slots must match for live access.
 - **Variables** supports typed lists and linear/logarithmic generation. Use comma separators for paired lists or × for nested groups. Constants can appear in either mode. The first 100 iterations are previewed. Select an iteration by its number.
 - **Run Manager** sets repeat count, random order within each repeat, and delay between shots. Each submitted queue is an immutable snapshot, limited to 10,000 shots and 32 MiB. Browser edits after submission affect future queues. Pause, Resume and Abort work across reloads. Closing a browser does not stop a run. Reloading the page requires reconnecting for a new live queue.
 - **Event log** shows the latest 100 local runs. The runs directory stores sequence snapshots, UTC timestamps, actual order, per-shot variable values and outcomes. Hardware runs add the limits, plans and driver output. These files stay local and are excluded from Git. Manage disk space on the control computer.
@@ -38,7 +38,7 @@ Click the ▦ button on a timestep to open the channel’s rack. Choose **Hold**
 | --- | --- |
 | Analog | Basic function, Coil transport, Bias pulse |
 | DDS | DDS envelope with independent amplitude, frequency and phase, Frequency chirp, Gaussian drive |
-| RWG | Sine wave, Shaped RF pulse, Evaporation ramp, Multi-tone synth |
+| RWG | Sine wave, Frequency hop, Shaped RF pulse, Evaporation ramp, Multi-tone synth |
 | Digital | Pre-trigger and Pulse train |
 
 In Multi-tone synth the first row sets the carrier in MHz. Each additional row sets a signed offset in MHz. Each tone has a normalized amplitude and phase in degrees. The preview shows the calculated RF sum and ideal spectral lines. Use **Copy from sequence** to reuse a bank. Old saved sequences with inherited banks retain that behavior under **Legacy inheritance**. Choose Hold to return to one tone. The editor accepts up to 32 distinct tones with summed amplitudes at most one full scale. This is a software bound, not a calibrated equipment limit.
@@ -48,6 +48,10 @@ In Multi-tone synth the first row sets the carrier in MHz. Each additional row s
 **DDS** uses the integral of frequency since the start of the enabled sequence, plus the programmed phase offset. Continue holds the last amplitude, frequency and phase offset. It neither replays the previous envelope nor resets phase. Changing an offset can produce a jump. DDS is simulation only in this adapter.
 
 **RWG → Sine wave** and single-tone **Hold** offer two choices. **Sequence start** (default) uses `A sin(2π f t + φ)`. Matching frequency and phase preserve continuity across adjacent sine steps. **Timestep start** uses `A sin(2π f (t − t₀) + φ)` and can intentionally jump. The compiler subtracts the cycles elapsed at the rounded carrier frequency from the programmed phase offset once per step, including steps split by TTL edges. Hardware timing relative to sequence zero requires independent verification. Changing the reference in the rack changes the plan. The alternative restart simulation in Time zoom only changes that preview.
+
+**RWG → Frequency hop** keeps a fixed carrier and sets the desired absolute output frequency. Use the same carrier and phase offset in consecutive hop slots. The preview integrates the rounded carrier and sideband frequencies across those slots. The adapter converts output minus carrier to an SBG offset in MHz, with phase in turns. A frequency change with unchanged phase sends `(offset, amplitude, None, False)`. An amplitude-only edit leaves the tuning and phase words untouched. No carrier update is requested through `org`. Both carrier and output must be in the local MHz allowlist and the offset must fit `max_offset_MHz`. The default limits permit no hop away from 100 MHz.
+
+The SDK’s fourth field requests a sideband phase reload when true. It uses a node timer and the initial frequency coefficient. It does not establish a calibrated RF phase at the experiment trigger. Goreblaster leaves this path disabled. Avoid inferring phase alignment across cards, across mute or changes of plug-in, or between separately started shots.
 
 ### Timestep duration units
 
@@ -67,7 +71,7 @@ The **Voltage / TTL** column shows programmed analog volts and HIGH/LOW states. 
 
 At an internal boundary the cursor shows the beginning of the next step. Right-click a header and choose **Output timestep** to inspect the ending side instead. The preview takes the last resolved TTL state and exact envelope endpoints, including any inherited tone bank. **Simulate hold** plays a single constant step with the selected duration (default 1 s, range 0.5–8000 ms). GPIB and serial commands are excluded. Hardware requires a live connection, resolved trigger warnings, no active overrides, explicit confirmation and successful adapter validation. Unsupported channels such as DDS prevent live output. The adapter requests idle after a timed hold. Stop cannot interrupt a running hardware shot.
 
-**Output forever · until Stop** programs the endpoint once and omits the final idle stage. It does not loop shots. The controller waits for Stop and then requests idle. Closing the browser does not release the hold. Card retention after the program ends is unverified. The status displays controller intent without hardware readback. If communication or the controller fails, outputs may remain active. Keep an independent shutdown available.
+**Output forever · until Stop** programs the endpoint once and omits the final idle stage. It does not loop shots. The controller waits for Stop and then requests idle. Closing the browser does not release the hold. The WYS8U manual (p. 56) describes last-state retention. Verify it on your rack. The status displays controller intent without hardware readback. If communication or the controller fails, outputs may remain active. Keep an independent shutdown available.
 
 ### Time zoom
 
@@ -126,9 +130,9 @@ Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example
 
 ## Hardware setup
 
-1. Use the Python environment with the lab's wys.py and working vendor drivers. Review the full rack wiring, including lines outside the experiment.
+1. Put a trusted, reviewed copy of the lab’s `wys.py` beside `server.py` on the controller only. Install the matching OASM, oasm.weiyi, pyserial and PyD3XX packages and drivers locally. Never include the wrapper, credentials or vendor files in a public deployment. A standalone editor can export the sequence JSON and open the local Bridge from F10. Open the JSON there to scan, validate and run. Hardware authorization stays local.
 2. Create a local **limits.json** using limits.example.json as a template. Only approve connected, tested ports. No file is installed automatically. MHz may be one approved number or a list of allowed frequencies across shots. The carrier is fixed within each shot. The example is for a single RF output. The translator rejects unmapped ports even when their amplitudes are zero.
-3. In simulation, **Check list offline** translates the scan against limits.json or the example when there is no local profile. This does not open hardware or prove electrical operation.
+3. In simulation, **Check list offline** translates the scan against limits.json or the example when there is no local profile. When oasm.weiyi is available, the check also assembles the main and RF stage bodies without a transport. It excludes FLEX, initialization and physical timing verification.
 4. Close the simulation server with Ctrl+C when idle. Open **Hardware.bat** or use `python server.py --live`. F10 → select FLEX → Connect for next run. This checks the configuration and driver availability. Actual driver access occurs at shot execution. A live queue expires the connection at the end.
 5. Use explicit hardware buttons in Run Manager or **Test overrides on hardware** in F2. Review the confirmation before proceeding. Live checks always require limits.json and validate all shots before the first execution. Each shot runs the adapter in a fresh process. Startup, initialization and USB transfer add latency. Inter-shot timing is not deterministic.
 6. **Pause and abort only affect future hardware shots.** A driver hang or disconnection can leave outputs unknown. Verify physical idle states independently. Never use this software as an interlock or a hardware emergency stop.
@@ -146,17 +150,34 @@ Equations accept numbers, variable names, parentheses and +, -, *, /, ^. Example
 - **Run List (F12)** simulates every iteration in order. **Run List in Random Order (Shift+F12)** shuffles without replacement on each pass. Both use the repeat count and delay in Run Manager. Hardware order is set separately. Use the buttons when the browser reserves a key. Simulation timing is approximate and never drives hardware.
 - File saves and loads sequence JSON, including overrides. Keep downloaded backups. Browser storage is local and may be cleared. Legacy binary sequence files are unsupported.
 
+## Reading the rack map
+
+F10 reads the literal `rwgs` order, FT601 identifier, UART settings and FLEX layout from the local wrapper using Python syntax inspection. Scanning never imports that wrapper. Live execution imports it and can affect every configured card. A change to the wrapper since authorization requires a new scan and connection. Keep it in place throughout a retained hold, including Stop.
+
+The chassis diagram follows physical slot order from the WYS8U manual (p. 18). The first element of `rwgs` maps to logical `rwg0` regardless of physical address. The two-slot example without a wrapper is for offline work only. OS USB and serial lists identify interfaces. Only a trusted local probe can report detected backplane cards. Confirm wiring and the actual chassis independently.
+
+| Address | Supported path in the reviewed wrapper |
+|---|---|
+| `main:1` through `main:7` | Main TTL. Line 0 starts FLEX DIO 0 and is reserved. |
+| `dio:<slot>:0` through `dio:<slot>:3` | Four MARK bits of `rwg_play`. Verify routing and any separate TTL register state. |
+| `rwg:<slot>:0` through `rwg:<slot>:3` | RF outputs, up to 32 SBG entries per output under the default mux |
+| `flex:0` through `flex:3` | AD5791 constant levels via initialized SPI 1–4 |
+| `flex:8` through `flex:39` | AD5372 constant levels, logical DAC index minus 8 |
+
+This adapter targets `flex.config(8, 3, 1, 9)` with the reviewed pin mapping. DAC 4–7 lack initialization in the supplied wrapper. The internal FLEX DDS function alone does not specify routing to a physical output or initialize external AD9910/AD9915 modules. DDS remains simulated. The main-to-FLEX trigger establishes a start event. Long-term clock alignment requires separate verification.
+
 ## Weiyi bench adapter
 
 The full MOT example is for simulation. File → RF0 bench test creates a separate one-second single-tone example. File → Export Weiyi plan exports **one iteration**. Check it offline with Python 3.10 or later.
 
 ```sh
 python weiyi.py plan.json limits.example.json
+python weiyi.py plan.json limits.example.json --assemble
 ```
 
-The example allows only slot 1 RF0 at 100 MHz up to 0.05 normalized amplitude. These numbers are illustrative, not calibrated power limits. By default each active port uses one generator. Static multi-tone plans require explicit per-port limits for `max_tones` and `max_offset_MHz`, and every absolute tone frequency must be in `MHz`. The sum of the amplitudes must fit `max_amp`. Unused generators on active ports are explicitly zeroed. Multi-tone operation has been checked offline only. The adapter inserts 500 µs idle stages and only accepts contiguous frames of 500 µs to 8 s, at most 20 s total. These are software restrictions. Fixed carrier RWG holds, main TTL, RWG DIO and FLEX 0/8 holds are supported by the translator. Limits are keyed by port, e.g. main:0 or dio:1:0 with boolean true, flex:8 with a two-number voltage range including zero. DDS, serial, GPIB and ramps remain simulation-only. Ordinary plans containing overrides are rejected. The separate timed override button creates a bounded plan for only the forced channels.
+The example allows only slot 1 RF0 at 100 MHz up to 0.05 normalized amplitude. These numbers are illustrative, not calibrated power limits. By default each active port uses one generator. Static multi-tone plans require explicit per-port limits for `max_tones` and `max_offset_MHz`, and every absolute tone frequency must be in `MHz`. The sum of the amplitudes must fit `max_amp`. Unused generators on active ports are explicitly zeroed. Multi-tone operation has been checked offline only. The adapter inserts 500 µs idle stages and only accepts contiguous frames of 500 µs to 8 s, at most 20 s total. These are software restrictions. Limits are keyed by port, e.g. main:1 or dio:1:0 with boolean true, flex:8 with a two-number voltage range including zero. DDS, serial, GPIB and ramps remain simulation-only. Ordinary plans containing overrides are rejected. The separate timed override button creates a bounded plan for only the forced channels.
 
-Hardware mode is experimental and unverified. It requires a compatible lab wys.py, oasm.weiyi, the vendor interfaces, a two-card rack in slots 1 and 3, and exclusive access. For direct CLI use, only the explicit --execute flag requests hardware output. The serial default is COM6, configurable via --serial. Initialization may affect the entire rack. Unlisted TTL and DIO bits are driven low by the mask and listed analog channels return to zero. Verify wiring, termination, allowed power and safe states independently before execution. Stop can request idle for an indefinite hold but cannot interrupt a hardware shot in progress. Never rely on software for emergency shutdown.
+Hardware mode is experimental and unverified. It requires a compatible lab wys.py, oasm.weiyi, the vendor interfaces, a verified matching rack, and exclusive access. For direct CLI use, only the explicit --execute flag requests hardware output. The serial default comes from the wrapper, configurable via --serial. Initialization may affect the entire rack. The idle stage requests an empty main mask, empty MARK mask, disabled RF sources and zero for listed analog channels. There is no output readback or hardware watchdog in this adapter. Verify wiring, termination, allowed power and safe states independently before execution. Stop can request idle for an indefinite hold but cannot interrupt a hardware shot in progress. Never rely on software for emergency shutdown.
 
 ## Tests
 
@@ -166,4 +187,5 @@ Run the JS checks and pass the generated bench plan to the offline adapter.
 python -m unittest test_server
 node test.cjs > plan.json
 python weiyi.py plan.json limits.example.json
+python weiyi.py plan.json limits.example.json --assemble
 ```

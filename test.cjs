@@ -509,6 +509,19 @@ assert.ok(Math.abs(local.frames[1].out[0].values['Phase °'][0] + 90) < .001);
 cells.test.MHz = [99, 99, 'Hold'];
 cells.second.phaseRef = 'sequence';
 assert.equal(timeSegments(compile(scopeShot), 0, true)[1].phase(1), 90);
+const hop = structuredClone(scopeShot);
+for (const c of Object.values(hop.channels[0].cells)) c.rack = {
+  kind: 'hop',
+  name: 'Frequency hop',
+  carrier: 100
+};
+hop.channels[0].cells.test.MHz = [100.25, 100.25, 'Hold'];
+hop.channels[0].cells.second.MHz = [102, 102, 'Hold'];
+const hopped = compile(hop);
+const hopRows = timeSegments(hopped, 0, true, true);
+assert.ok(Math.abs(hopRows[0].value(1) - hopRows[1].value(1)) < 1e-10);
+assert.equal(hopped.frames[1].out[0].hopCarrier, 100);
+assert.equal(compile(endpointSequence(hop, hopped, 'second', 1)).frames[0].out[0].hopCarrier, 100);
 scopeShot.channels[0].type = 'DDS';
 cells.test.MHz = [100.25, 100.25, 'Hold'];
 cells.second = blank('DDS');

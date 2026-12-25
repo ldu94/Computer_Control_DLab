@@ -15,7 +15,7 @@ import threading
 import time
 import webbrowser
 
-from weiyi import translate, require, SLOTS
+from weiyi import translate, require, SLOTS, DAC_CHANNELS, rack_profile, assemble_offline
 
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT / "runs"
@@ -36,6 +36,11 @@ def installed(name):
         return importlib.util.find_spec(name) is not None
     except (ImportError, ValueError):
         return False
+
+
+def local_rack():
+    path = ROOT / "wys.py"
+    return rack_profile(path) if path.is_file() else None
 
 
 def inventory():
@@ -72,6 +77,11 @@ def inventory():
                 usb.append(path.read_text().strip())
     except (OSError, subprocess.SubprocessError) as e:
         notes.append(str(e))
+    try:
+        rack = local_rack()
+    except Exception as exc:
+        rack = None
+        notes.append(f"Invalid local rack configuration: {exc}")
     if (ROOT / "rack_probe.py").is_file():
         try:
             result = subprocess.check_output([sys.executable, str(ROOT / "rack_probe.py")],
@@ -84,14 +94,14 @@ def inventory():
         except Exception as e:
             notes.append(f"Rack scan failed: {e}")
     else:
-        notes.append("No vendor rack probe. Slots 1 and 3 are configured only.")
+        notes.append("No vendor probe. Slot assignments are unverified.")
     limits = {}
     if (ROOT / "limits.json").exists():
         limits = json.loads((ROOT / "limits.json").read_text(encoding="utf8"))
         require(isinstance(limits, dict), "Invalid limits file")
     drivers = {name: installed(name) for name in ("wys", "oasm.weiyi", "serial", "PyD3XX")}
     return dict(ports=ports, usb=usb, cards=cards, notes=notes, limits=limits, drivers=drivers,
-                slots=SLOTS, live=live)
+                slots=rack["slots"] if rack else SLOTS, rack=rack, dac=DAC_CHANNELS, live=live)
 
 
 def record(folder, **entry):
@@ -146,7 +156,8 @@ def worker(folder, plans, hardware, serial, gap, loop, retain):
             if retain:
                 # Program once, then wait without replay, reinitialization or periodic gaps.
                 args = [sys.executable, str(ROOT / "weiyi.py"), str(folder / "0.json"),
-                        str(folder / "limits.json"), "--serial", serial, "--execute"]
+                        str(folder / "limits.json"), "--profile", str(folder / "rack.json"),
+                        "--serial", serial, "--execute"]
                 with (folder / "driver.log").open("ab") as stream:
                     try:
                         if hardware:
@@ -170,7 +181,8 @@ def worker(folder, plans, hardware, serial, gap, loop, retain):
                 # Each process releases vendor handles and global definitions on exit.
                 with (folder / "driver.log").open("ab") as stream:
                     subprocess.run([sys.executable, str(ROOT / "weiyi.py"), str(folder / f"{n}.json"),
-                                    str(folder / "limits.json"), "--serial", serial, "--execute"],
+                                    str(folder / "limits.json"), "--profile", str(folder / "rack.json"),
+                                    "--serial", serial, "--execute"],
                                    check=True, stdout=stream, stderr=stream)
             elif not gate(plan["total"]/1e6, plan["frames"]):
                 result = "Aborted"
@@ -227,16 +239,19 @@ def submit(data):
     if hardware:
         require(live and session and data.get("key") == session["key"], "Connect hardware first")
         serial = session["serial"]
+        rack = local_rack()
+        require(rack and rack == session["rack"], "Rack changed. Scan and connect again.")
         limits = json.loads((ROOT / "limits.json").read_text(encoding="utf8"))
         require(limits == session["limits"], "Limits changed. Reconnect.")
     for q in plans:
         require(type(q["total"]) is int and q["total"] > 0 and isinstance(q["variables"], dict)
                 and type(q["index"]) is int, "Invalid iteration")
         if hardware:
-            translate(q, limits)
+            translate(q, limits, rack["slots"])
     folder = LOG / (datetime.now().strftime("%Y%m%d-%H%M%S-%f-") + secrets.token_hex(3))
     folder.mkdir(parents=True)
     if hardware:
+        (folder / "rack.json").write_text(json.dumps(rack))
         (folder / "limits.json").write_text(json.dumps(limits))
         for n, q in enumerate(plans):
             (folder / f"{n}.json").write_text(json.dumps(q))
@@ -284,24 +299,33 @@ def api(path, data):
             if not profile.is_file():
                 profile = ROOT/"limits.example.json"
             limits = json.loads(profile.read_text(encoding="utf8"))
+            rack = local_rack()
+            slots = rack["slots"] if rack else SLOTS
+            compile_sdk = installed("oasm.weiyi")
             for i, q in enumerate(plans):
                 try:
-                    translate(q, limits)
+                    _, stages = translate(q, limits, slots)
+                    if compile_sdk:
+                        assemble_offline(stages)
                 except Exception as exc:
                     raise ValueError(f"Shot {i+1}, iteration {q['index']}: {exc}") from exc
-            return f"{len(plans)} shot(s) passed translation with {profile.name}. No hardware accessed."
+            detail = ("SDK assembled main/RWG stages, excluding initialization and FLEX."
+                      if compile_sdk else "Translation only. oasm.weiyi unavailable.")
+            return (f"{len(plans)} shot(s) passed translation with {profile.name}. "
+                    f"RWG slots {list(slots)}. {detail} No hardware accessed.")
         if path == "connect":
             session = None
             info = inventory()
             require(live and info["limits"] and all(info["drivers"][k] for k in
-                    ("wys", "oasm.weiyi", "serial")), "Need --live, limits.json and lab drivers")
+                    ("wys", "oasm.weiyi", "serial", "PyD3XX")), "Need --live, limits.json and lab drivers")
+            require(info["rack"] and info["rack"] == data.get("rack"), "Review local wys.py and rescan")
             require(data["serial"] in [r["device"] for r in info["ports"]], "Serial port unavailable")
             require(data.get("confirmed") is True, "Confirm the rack mapping")
             require(info["limits"] == data.get("limits"), "Limits changed. Scan again.")
             if (ROOT/"rack_probe.py").exists():
                 require(all(any(str(r["slot"]) == str(s) and "rwg" in r["model"].lower()
-                                for r in info["cards"]) for s in SLOTS), "Rack mismatch")
-            session = dict(key=secrets.token_hex(20), serial=data["serial"], limits=info["limits"])
+                                for r in info["cards"]) for s in info["slots"]), "Rack mismatch")
+            session = dict(key=secrets.token_hex(20), serial=data["serial"], limits=info["limits"], rack=info["rack"])
             return session
         if path == "disconnect":
             session = None

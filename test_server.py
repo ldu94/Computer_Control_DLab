@@ -20,6 +20,10 @@ class ServiceTest(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        (self.root / "wys.py").write_text(
+            "raise RuntimeError('must never import during scan')\n"
+            "rwgs = [1, 3]\nflex.config(8,3,1,9)\n"
+            "usb = ft601_intf('test')\nu = uart_intf('fake', 10000000)\n")
         self.limits = {"rwg:1:0":{"MHz":[99,100],"max_amp":.05}}
         (self.root/"limits.json").write_text(json.dumps(self.limits))
         context = patch.multiple(server, LOG=self.root/"runs", ROOT=self.root,
@@ -103,7 +107,7 @@ class ServiceTest(unittest.TestCase):
     @patch("server.subprocess.run")
     def test_live_hold_stages(self, launch):
         server.live=True
-        server.session=dict(serial="fake",key="test",limits=self.limits)
+        server.session=dict(serial="fake",key="test",limits=self.limits,rack=server.local_rack())
         data=dict(self.data,hardware=True,key="test",plans=[shot()],retain=True)
         data["plans"][0]["frames"][0]["step"]="endpoint"
         server.api("run",data)
@@ -159,6 +163,76 @@ class ServiceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             translate(plan,self.limits)
 
+    def test_wiring(self):
+        from weiyi import tables, valid_slots
+        self.assertEqual(server.local_rack()["slots"],[1,3])
+        for bad in ([0], [1,1], [13], [True], []):
+            with self.assertRaises(ValueError):
+                valid_slots(bad)
+        p = shot()
+        row = p["frames"][0]["out"][0]
+        row["port"] = "rwg:12:0"
+        limits = {row["port"]:self.limits["rwg:1:0"]}
+        with self.assertRaises(ValueError):
+            translate(p,limits)
+        addresses = ["main:7", "dio:12:3", "flex:3", "flex:39"]
+        for port in addresses:
+            analog = port.startswith("flex")
+            limits[port] = [-1,1] if analog else True
+            p["frames"][0]["out"].append(dict(port=port,type="Analog" if analog else "Digital",
+                override=False,values={"V":[.25,.25,"Hold"]} if analog else {"TTL":1}))
+        _, stages = translate(p,limits,[12,3])
+        self.assertEqual(stages[1][1],[7])
+        self.assertEqual(stages[1][2],{3:.25,39:.25})
+        rows = tables(stages,lambda *a,**kw:(a,kw))
+        self.assertEqual(rows[5][0][0],"main")
+        self.assertEqual(rows[7][0][0],"rwg0")
+        self.assertEqual(rows[7][1]["dio"],[3])
+        self.assertEqual(rows[7][1]["rf"],[0])
+        for port in ("main:0","main:8","dio:12:4","dio:12:15","dio:1:0","flex:4","flex:7","flex:40"):
+            analog=port.startswith("flex")
+            limits[port]=[-1,1] if analog else True
+            p["frames"][0]["out"][-1]=dict(port=port,type="Analog" if analog else "Digital",
+                override=False,values={"V":[.25,.25,"Hold"]} if analog else {"TTL":0})
+            with self.assertRaises(ValueError):
+                translate(p,limits,[12,3])
+
+    def test_hop(self):
+        from weiyi import tables
+        p=shot()
+        frame=shot()["frames"][0]
+        frame.update(start=100000,end=200000)
+        frame["out"][0].update(hopCarrier=100)
+        frame["out"][0]["values"]["MHz"]=[99,99,"Hold"]
+        p["frames"].append(frame)
+        p["total"]=200000
+        with self.assertRaises(ValueError):
+            translate(p,self.limits)
+        self.limits["rwg:1:0"]["max_offset_MHz"]=1
+        _, stages=translate(p,self.limits)
+        rows=[kw for a,kw in tables(stages,lambda *a,**kw:(a,kw)) if a[0]=="rwg0"]
+        self.assertEqual(rows[2]["sbg"],{0:(-1,.05,None,False)})
+        self.assertEqual(rows[2]["org"],[])
+        self.assertEqual(rows[3]["rf"],[])
+
+    def test_sdk_stage_assembly(self):
+        if not server.installed("oasm.weiyi"):
+            self.skipTest("Optional OASM SDK unavailable")
+        from weiyi import assemble_offline
+        _, stages = translate(shot(), self.limits, [1, 12, 3])
+        sizes = assemble_offline(stages)
+        self.assertEqual(set(sizes), {"main", "rwg0", "rwg1", "rwg2"})
+        self.assertGreater(sizes["rwg0"], sizes["rwg1"])
+        self.assertEqual(sizes["rwg2"], sizes["rwg1"])
+
+    def test_profile_change(self):
+        server.live=True
+        server.session=dict(serial="fake",key="test",limits=self.limits,rack=server.local_rack())
+        with (self.root/"wys.py").open("a") as stream:
+            stream.write("# changed\n")
+        with self.assertRaisesRegex(ValueError,"Rack changed"):
+            server.api("run",dict(self.data,hardware=True,key="test"))
+
     def test_rf(self):
         lanes,stages = translate(shot(),self.limits)
         self.assertEqual(lanes,{(1,0):100})
@@ -169,7 +243,7 @@ class ServiceTest(unittest.TestCase):
     @patch("server.subprocess.run")
     def test_preflight_all(self, launch):
         server.live=True
-        server.session=dict(serial="fake",key="test",limits=self.limits)
+        server.session=dict(serial="fake",key="test",limits=self.limits,rack=server.local_rack())
         self.data.update(hardware=True,key="test")
         row=self.data["plans"][1]["frames"][0]["out"][0]
         row["port"]="rwg:1:1"

@@ -380,6 +380,24 @@ Bias pulse|偏置脉冲
 Rise, plateau and return|上升、保持、返回
 DDS envelope|DDS 包络
 Amplitude, frequency and phase|振幅、频率和相位
+Frequency hop|跳频
+Fixed carrier, continuous sideband phase|载波固定，边带相位连续
+Output MHz|输出频率 MHz
+Phase offset °|相位偏移 °
+Keep the carrier fixed across the shot. Change the output frequency without reloading sideband phase. Changing the phase offset can cause a jump.|整次实验保持载频不变。改变输出频率时不重载边带相位。改变相位偏移可能引起相位跳变。
+Example|示例
+Local configuration|本地配置
+Example layout|示例布局
+Mismatch|不匹配
+Sync|同步
+Choose port|选择端口
+Open local Bridge|打开本地控制服务
+Open the saved JSON locally to scan and run. Hardware permissions stay on this computer.|在本地打开保存的 JSON 文件以扫描和运行。硬件权限仅保留在本机。
+No vendor probe. Slot assignments are unverified.|未安装厂商探测程序，槽位配置未经验证。
+Main TTL 0 triggers FLEX DIO 0. Main TTL 1–7 and RWG MARK 0–3 are available for assignment.|主控 TTL 0 触发 FLEX DIO 0。可分配主控 TTL 1–7 和 RWG MARK 0–3。
+FLEX DAC 0–3 use AD5791. DAC 8–39 use AD5372. DAC 4–7 lack initialization. DDS routing remains unverified.|FLEX DAC 0–3 使用 AD5791，8–39 使用 AD5372。4–7 未初始化，DDS 输出路径未验证。
+Example only. Install a reviewed wys.py beside server.py to read your rack configuration.|仅为示例。请将已核对的 wys.py 放在 server.py 旁以读取机箱配置。
+Verify slot order, wiring and all output limits. Initialization affects the entire rack. Authorize one run?|请核对槽位顺序、接线及所有输出限制。初始化将影响整个机箱。是否授权一次运行？
 Frequency chirp|扫频
 Sweep with soft amplitude edges|平滑振幅边沿扫频
 Gaussian drive|高斯驱动

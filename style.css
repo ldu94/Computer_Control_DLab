@@ -2033,3 +2033,13 @@ aside .line label {
 .timeline .column .durationField select {width:39px; font-size:11px; padding:0; background-color:#252a33}
 .timeline .column .durationField input {padding-inline:2px}
 .timeline .column .enableDot {padding-inline:1px}
+
+.rackMap { display:grid; grid-template-columns:repeat(13,minmax(72px,1fr)); gap:4px; overflow:auto; padding:6px; background:#11171d; border:1px solid #384451 }
+.rackMap>div { display:grid; text-align:center; grid-template-rows:20px 32px 26px 22px; padding:5px 1px; color:#93a0b0; background:#1d252e; border-top:3px solid #45515e }
+.rackMap strong { font-size:14px; line-height:32px; overflow:hidden }
+.rackMap span { font-size:10px }
+.rackMap .planned { color:#a4cbf6; border-color:#6594d3; background:#223043 }
+.rackMap .master { color:#ffde83; border-color:#d4b465 }
+.rackMap .probed { color:#8addb9; border-color:#55bb88 }
+.rackMap .conflict { color:#ff9b94; border-color:#db5c55 }
+.bridgeLink {color:#87caff; padding:5px}

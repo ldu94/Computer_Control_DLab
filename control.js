@@ -98,6 +98,7 @@ function variableUses(name, replacement) {
   }
   for (const c of p.channels)
     for (const cell of [...Object.values(c.cells), c.override]) {
+      if (cell?.rack?.kind === 'hop') ref(cell.rack, 'carrier');
       if (cell?.rack?.extra)
         for (const row of cell.rack.extra) row.forEach((_, j) => ref(row, j));
       if (cell?.rack?.gate) cell.rack.gate.forEach((_, j) => ref(cell.rack.gate, j));
@@ -270,7 +271,9 @@ async function scan() {
   try {
     inventory = await api('scan');
     if (!inventory.ports.some(x => x.device === serialPort)) serialPort = inventory.ports.find(x => x
-      .device === 'COM6')?.device || inventory.ports[0]?.device || '';
+        .device === inventory.rack?.serial)?.device ||
+      inventory.ports.find(x => /CH9114/i.test(x.description) && /SERIAL-A/i.test(x.description))?.device ||
+      '';
     serviceMessage = 'Scan completed ' + new Date().toLocaleTimeString();
     log(serviceMessage)
   } catch (e) {
@@ -302,16 +305,21 @@ function addresses() {
       source
     })
   };
+  const configured = info.rack ? 'Configured' : 'Example layout';
   for (let s of info.slots)
-    for (let i = 0; i < 4; i++) put('rwg:' + s + ':' + i, 'Configured');
-  for (let i of [0, 8]) put('flex:' + i, 'Configured');
-  for (let i = 0; i < 16; i++) {
-    put('main:' + i, 'Adapter address');
+    for (let i = 0; i < 4; i++) put('rwg:' + s + ':' + i, configured);
+  for (let i of info.dac ?? Array.from({
+      length: 40
+    }, (_, i) => i).filter(i => i < 4 || i >= 8)) put('flex:' + i, configured);
+  for (let i = 1; i <= 7; i++) put('main:' + i, 'Adapter address');
+  for (let i = 0; i < 4; i++) {
     for (let s of info.slots) put('dio:' + s + ':' + i, 'Adapter address')
   }
-  for (let port of Object.keys(info.limits)) put(port, 'Limits file');
+  for (let port of Object.keys(info.limits))
+    if (rows.has(port)) put(port, 'Limits file');
   for (let card of info.cards)
-    for (let port of card.ports || []) put(port, 'Rack probe');
+    for (let port of card.ports || [])
+      if (typeof port === 'string') put(port, 'Rack probe');
   for (let i = 0; i < 4; i++)
     if (!rows.has('dds:' + i)) put('dds:' + i, 'Simulation');
   return [...rows.values()].sort((a, b) => Number(b.source === 'Rack probe') - Number(a.source ===
@@ -325,31 +333,66 @@ async function connect() {
     render();
     return
   }
-  if (!confirm(language === 'zh-CN' ? '请确认 FLEX 接口为 ' + serialPort +
-      '，RWG 卡位于插槽 1 和 3。驱动程序将在执行时打开。使用前请核对机架的所有输出和限制。' : 'Confirm FLEX on ' + serialPort +
-      ' and RWG cards in slots 1 and 3. The driver opens at execution. Verify all rack outputs and limits before use.'
-    )) return;
+  if (!confirm('FLEX · ' + serialPort + ' / FT601 · ' + inventory.rack.usb + '\nRWG · ' + inventory.slots
+      .join(', ') + '\n' + tr(
+        'Verify slot order, wiring and all output limits. Initialization affects the entire rack. Authorize one run?'
+        ))) return;
   const result = await api('connect', {
     serial: serialPort,
     confirmed: true,
+    rack: inventory.rack,
     limits: inventory.limits
   });
   access = result.key;
   render()
 }
 
+function chassis(info) {
+  const slots = info?.slots ?? [1, 3];
+  const cards = info?.cards ?? [];
+  return '<fieldset><legend>WYS8U · ' + tr(info?.rack ? 'Local configuration' : 'Example layout') +
+    '</legend><div class="rackMap">' + [1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12].map(slot => {
+      const i = slots.indexOf(slot),
+        card = cards.find(x => String(x.slot) === String(slot));
+      const conflict = card && i >= 0 && !/rwg/i.test(card.model);
+      return '<div class="' + (conflict ? 'conflict' : card ? 'probed' : i >= 0 ? 'planned' : slot === 0 ?
+          'master' : '') + '"><small>' + String(slot).padStart(2, '0') + '</small><strong>' + esc(card
+          ?.model ?? (slot === 0 ? 'MAIN' : i >= 0 ? 'RWG' : '—')) + '</strong><small>' + (i >= 0 ? 'rwg' +
+          i : slot === 0 ? 'TTL 0' : '') + '</small><span>' + tr(conflict ? 'Mismatch' : card ?
+          'Rack probe' : i >= 0 ? (info?.rack ? 'Configured' : 'Example') : slot === 0 ? 'Sync' : 'Unknown'
+          ) + '</span></div>'
+    }).join('') + '</div><p>' + tr(
+      'Main TTL 0 triggers FLEX DIO 0. Main TTL 1–7 and RWG MARK 0–3 are available for assignment.') +
+    '</p>' +
+    '<p>' + tr(
+      'FLEX DAC 0–3 use AD5791. DAC 8–39 use AD5372. DAC 4–7 lack initialization. DDS routing remains unverified.'
+      ) + '</p>' +
+    (info?.rack ? '<p>FT601 · ' + esc(info.rack.usb) + ' &nbsp; FLEX · ' + esc(info.rack.serial) +
+      ' &nbsp; flex.config(' + info.rack.layout.join(', ') + ')</p>' : '<p class="ttlNotice">' + tr(
+        'Example only. Install a reviewed wys.py beside server.py to read your rack configuration.') + '</p>'
+      ) + '</fieldset>'
+}
+
 function hardwarePage() {
   let intro = '<h2>Hardware Manager</h2>';
-  if (!serverToken) return intro + esc(offlineHint);
+  if (!serverToken) return intro + chassis(null) + '<p>' + esc(offlineHint) + '</p>' + line(btn(
+      'Save sequence JSON', save),
+    '<a class="bridgeLink" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">' + tr(
+      'Open local Bridge') + '</a>') + '<p>' + tr(
+    'Open the saved JSON locally to scan and run. Hardware permissions stay on this computer.') + '</p>';
   const info = inventory;
   let html = intro + line(btn('Scan interfaces and rack', scan, '', busyScan || !!access), esc(
     serviceMessage));
   if (!info) return html;
   let items = addresses();
-  return html + '<fieldset><legend>Controller</legend>' + line('FLEX', access ? esc(serialPort) : sel(
-      serialPort, info.ports.map(x => x.device), v => serialPort = v), btn(access ? 'Disconnect' :
-      'Connect for next run', () => connect().catch(report), '', !info.live || !serialPort), btn(
-      'Run Manager', () => go(10))) +
+  return html + chassis(info) + '<fieldset><legend>Controller</legend>' + line('FLEX', access ? esc(
+        serialPort) : sel(
+        serialPort, [
+          ['', tr('Choose port')], ...info.ports.map(x => x.device)
+        ], v => serialPort = v), btn(access ? 'Disconnect' :
+        'Connect for next run', () => connect().catch(report), '', !info.live || !info.rack || !serialPort),
+      btn(
+        'Run Manager', () => go(10))) +
     '<p>Main USB selection uses wys.intf_usb. ' + (info.live ? 'Hardware requests enabled.' :
       'Simulation only. Restart with python server.py --live to allow hardware requests.') + '</p>' +
     '<p>' + Object.entries(info.drivers).map(([k, v]) => esc(k) + ' ' + (v ? 'found' : 'missing')).join(
@@ -458,9 +501,11 @@ async function startQueue(kind, hardware, snapshot) {
       const notices = affected.length ? '\n⚠ TTL · ' + affected.length + ' / ' + data.plans.length + ' · ' +
         tr('First affected iteration') + ' ' + affected[0].index + '\n' +
         affected[0].triggers.filter(t => t.issues.length).map(triggerSummary).join('\n') : '';
-      const outputs = data.plans[0].frames[0].out.map(x => x.port + ' ' + JSON.stringify(x.values) + (x
-        .tones ? ' · tones ' + JSON.stringify(x.tones) : '')).join(
-        '\n') + notices;
+      const outputs = 'RWG · ' + inventory.slots.join(', ') + ' / FT601 · ' + inventory.rack.usb + '\n' +
+        data.plans[0].frames[0].out.map(x => x.port + (x.hopCarrier ? ' · carrier ' + x.hopCarrier +
+          ' MHz ' : ' ') + JSON.stringify(x.values) + (x
+          .tones ? ' · tones ' + JSON.stringify(x.tones) : '')).join(
+          '\n') + notices;
       const context = kind === 'endpoint' ? tr('Output timestep') + ' · ' + data.sequence.name + ' · ' +
         data.plans[0].total / 1000 + ' ms\n' : '';
       if (data.retain) {

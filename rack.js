@@ -7,6 +7,7 @@ const devices = [
   ['dds', 'DDS envelope', 'DDS', 'Amplitude, frequency and phase'],
   ['chirp', 'Frequency chirp', 'DDS', 'Sweep with soft amplitude edges'],
   ['raman', 'Gaussian drive', 'DDS', 'Gaussian amplitude with phase control'],
+  ['hop', 'Frequency hop', 'RWG', 'Fixed carrier, continuous sideband phase'],
   ['sine', 'Sine wave', 'RWG', 'One continuous tone within the step'],
   ['wave', 'Shaped RF pulse', 'RWG', 'Draw the amplitude envelope'],
   ['evap', 'Evaporation ramp', 'RWG', 'Exponential amplitude decay'],
@@ -128,6 +129,7 @@ function openRack(c, s) {
       ]]
     }
     if (id === 'raman') draft.Amplitude = [0, 0.05, 'Gaussian pulse', 15];
+    if (id === 'hop') draft.rack.carrier = original.rack?.carrier ?? fixed('MHz');
     if (id === 'bank') draft.rack.extra = [
       [1, 0.01, 0]
     ]
@@ -242,6 +244,11 @@ function openRack(c, s) {
         draft.TTL = 0;
         draft.ttlSet = false
       }));
+    if (mode === 'hop') return '<p>' + tr(
+        'Keep the carrier fixed across the shot. Change the output frequency without reloading sideband phase. Changing the phase offset can cause a jump.'
+        ) + '</p>' +
+      row(number(draft.rack, 'carrier', 'Carrier MHz'), number(draft.MHz, 0, 'Output MHz'), number(draft
+        .Amplitude, 0, 'Amplitude FS'), number(draft['Phase °'], 0, 'Phase offset °'));
     if (rf && (mode === 'hold' || mode === 'sine')) {
       const local = draft.phaseRef === 'step';
       return row('<label>' + tr('Phase reference') + '<select id="phaseReference" data-do="' + (actions.push(
@@ -294,7 +301,7 @@ function openRack(c, s) {
       s.ms);
     dialog.innerHTML = '<div class="rackHeader"><b>Goreblaster &nbsp; / &nbsp; ' + type + '</b><span>' + esc(c
         .name) + ' &nbsp; › &nbsp; ' + esc(s.name) + ' · ' + esc(duration) + ' ' + unitLabel(durationUnit(
-      s)) + '</span>' + button('×', () =>
+        s)) + '</span>' + button('×', () =>
         dialog.close()) + '</div>' +
       '<div class="rackMain"><div class="deviceList"><h3>Step output</h3>' + (rf ? tile(['off', 'Off', type,
         'Mute RF'
