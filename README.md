@@ -2,6 +2,10 @@
 
 A browser sequence editor for cold-atom experiments, inspired by the BEC edition of Cicero Word Generator. This is an independent implementation. No original Windows binaries, lab settings, or proprietary drivers are included.
 
+## [Open Goreblaster on GitHub Pages](https://ldu94.github.io/Computer_Control_DLab/)
+
+Edit and simulate in the hosted editor. For hardware, download the [local Bridge](https://github.com/ldu94/Computer_Control_DLab/archive/refs/heads/main.zip), extract it on the rack computer and follow [Hardware setup](#hardware-setup). Start the server on port 8765. Choose **Connect hardware → Connect local hardware** on the website. Allow the new tab, confirm the draft import, and check F10. Use F8 to assign resources and F11 to validate the sequence and request a run. Only the local tab handles hardware commands. The tabs do not sync later edits. Save any existing local draft before importing. If the browser blocks the handoff, transfer the sequence with Save sequence JSON and Open JSON.
+
 ## Start the web app
 
 Install Python 3.10+ on the computer attached to the experiment. Open **Start.bat** on Windows, **Start.command** on macOS or run `python server.py` from this directory. Keep the terminal open. The server opens http://127.0.0.1:8765 and listens only on loopback. It starts in simulation mode. Opening index.html directly gives a standalone editor without server functions. Use File → Save and Open JSON to move sequences between those two browser origins.

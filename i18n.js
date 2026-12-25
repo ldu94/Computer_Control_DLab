@@ -391,6 +391,18 @@ Example layout|示例布局
 Mismatch|不匹配
 Sync|同步
 Choose port|选择端口
+Connect hardware|连接硬件
+Connect local hardware|连接本地硬件
+Local hardware|本地硬件
+Start the Bridge on the computer connected to the rack. Use Start.bat for simulation or Hardware.bat for live mode.|请在连接机箱的电脑上启动本地服务。使用 Start.bat 进行仿真，或使用 Hardware.bat 进入硬件模式。
+Download Bridge|下载本地服务
+Setup guide|安装指南
+Your sequence opens in a local tab. Scan there, verify the rack and authorize hardware runs locally. The two tabs keep separate drafts.|序列将在本地标签页中打开。请在本地扫描、核对机箱并授权运行。两个标签页分别保存草稿。
+Allow pop-ups for this site and retry.|请允许此网站弹出窗口后重试。
+Waiting for the local Bridge…|正在等待本地服务…
+Draft sent. Confirm the import in the local tab.|草稿已发送，请在本地标签页确认导入。
+No response. Start the updated Bridge on port 8765 and retry, or transfer the JSON manually.|无响应。请在 8765 端口启动新版服务后重试，或手动传输 JSON。
+Open the website draft here and scan local interfaces? This replaces the local autosave. No outputs will run.|是否打开网站草稿并扫描本地接口？这将替换本地自动保存的内容，不会启动任何输出。
 Open local Bridge|打开本地控制服务
 Open the saved JSON locally to scan and run. Hardware permissions stay on this computer.|在本地打开保存的 JSON 文件以扫描和运行。硬件权限仅保留在本机。
 No vendor probe. Slot assignments are unverified.|未安装厂商探测程序，槽位配置未经验证。

@@ -1726,7 +1726,7 @@ function render() {
       'Pulse editor', () => go(6)) + btn('Live variables', toggleMonitor) + btn('Event log', () => go(8)))) +
     btn('Undo', () => undo(historyList,
       future), '', !historyList.length) + btn('Redo', () => undo(future, historyList), '', !future.length) +
-    btn('Save', save) + btn(language === 'en' ? 'Language ▾' : '语言 ▾', () => menu('Language / 语言',
+    btn('Save', save) + (!serverToken ? btn('Connect hardware',()=>go(9),'blue') : '') + btn(language === 'en' ? 'Language ▾' : '语言 ▾', () => menu('Language / 语言',
       ['en', 'zh-CN'].map(code => btn(code === 'en' ? 'English' : '简体中文', () => setLanguage(code),
         language === code ? 'blue' : '')).join('')));
   $('tabs').innerHTML = pages.map((x, i) => btn(x + ' (F' + (i + 1) + ')', () => go(i), page === i ?
@@ -1785,3 +1785,64 @@ document.onkeydown = e => {
 log('Local simulation ready');
 render();
 initService()
+
+// Only an editor snapshot crosses origins. Never relay API requests, device
+// data, credentials or executable commands between Pages and loopback.
+const pagesOrigin = 'https://ldu94.github.io';
+const bridgeOrigin = 'http://127.0.0.1:8765';
+let bridgeStatus = '', cancelBridge = null;
+
+function openBridge() {
+  if (location.origin !== pagesOrigin) {
+    window.open(bridgeOrigin, '_blank', 'noopener');
+    bridgeStatus = tr('Open the saved JSON locally to scan and run. Hardware permissions stay on this computer.');
+    return
+  }
+  cancelBridge?.();
+  const nonce = crypto.randomUUID(), snapshot = JSON.stringify(p);
+  const tab = window.open(bridgeOrigin + '/#import=' + nonce, '_blank');
+  if (!tab) {
+    bridgeStatus = tr('Allow pop-ups for this site and retry.');
+    return
+  }
+  bridgeStatus = tr('Waiting for the local Bridge…');
+  function finish(message) {
+    clearTimeout(timer);
+    window.removeEventListener('message', receive);
+    cancelBridge = null;
+    bridgeStatus = tr(message);
+    if ($('bridgeStatus')) $('bridgeStatus').textContent = bridgeStatus
+  }
+  function receive(e) {
+    if (e.origin !== bridgeOrigin || e.source !== tab || e.data?.nonce !== nonce) return;
+    if (e.data.type === 'goreblaster-ready') {
+      tab.postMessage({type:'goreblaster-draft',nonce,snapshot},bridgeOrigin);
+      finish('Draft sent. Confirm the import in the local tab.')
+    }
+  }
+  window.addEventListener('message',receive);
+  const timer = setTimeout(()=>finish('No response. Start the updated Bridge on port 8765 and retry, or transfer the JSON manually.'),12000);
+  cancelBridge = ()=>finish('')
+}
+
+function receiveDraft() {
+  const nonce = location.hash.match(/^#import=([a-f0-9-]{36})$/)?.[1];
+  const source = window.opener;
+  if (!serverToken || location.origin !== bridgeOrigin || !source || !nonce) return;
+  history.replaceState(null,'','/');
+  window.opener = null;
+  function receive(e) {
+    if (e.origin !== pagesOrigin || e.source !== source || e.data?.nonce !== nonce ||
+        e.data.type !== 'goreblaster-draft' || typeof e.data.snapshot !== 'string') return;
+    window.removeEventListener('message',receive);
+    if (!confirm(tr('Open the website draft here and scan local interfaces? This replaces the local autosave. No outputs will run.'))) return;
+    act(()=>{
+      replace(JSON.parse(e.data.snapshot));
+      go(9)
+    })
+  }
+  window.addEventListener('message',receive);
+  setTimeout(()=>window.removeEventListener('message',receive),15000);
+  source.postMessage({type:'goreblaster-ready',nonce},pagesOrigin)
+}
+receiveDraft()

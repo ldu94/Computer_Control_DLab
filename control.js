@@ -375,11 +375,12 @@ function chassis(info) {
 
 function hardwarePage() {
   let intro = '<h2>Hardware Manager</h2>';
-  if (!serverToken) return intro + chassis(null) + '<p>' + esc(offlineHint) + '</p>' + line(btn(
-      'Save sequence JSON', save),
-    '<a class="bridgeLink" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">' + tr(
-      'Open local Bridge') + '</a>') + '<p>' + tr(
-    'Open the saved JSON locally to scan and run. Hardware permissions stay on this computer.') + '</p>';
+  if (!serverToken) return intro + '<fieldset><legend>' + tr('Local hardware') + '</legend>' +
+    '<p>' + tr('Start the Bridge on the computer connected to the rack. Use Start.bat for simulation or Hardware.bat for live mode.') + '</p>' +
+    line(btn('Connect local hardware', openBridge, 'blue'),btn('Save sequence JSON', save),
+      '<a class="bridgeLink" href="https://github.com/ldu94/Computer_Control_DLab/archive/refs/heads/main.zip" target="_blank" rel="noopener noreferrer">'+tr('Download Bridge')+'</a>',
+      '<a class="bridgeLink" href="https://github.com/ldu94/Computer_Control_DLab#hardware-setup" target="_blank" rel="noopener noreferrer">'+tr('Setup guide')+'</a>') +
+    '<p id="bridgeStatus" role="status">'+esc(bridgeStatus)+'</p><p>'+tr('Your sequence opens in a local tab. Scan there, verify the rack and authorize hardware runs locally. The two tabs keep separate drafts.')+'</p></fieldset>'+chassis(null);
   const info = inventory;
   let html = intro + line(btn('Scan interfaces and rack', scan, '', busyScan || !!access), esc(
     serviceMessage));
